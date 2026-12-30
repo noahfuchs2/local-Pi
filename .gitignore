@@ -1,0 +1,5 @@
+# Secrets und Laufzeitdaten niemals einchecken
+arena.env
+.env
+.env.*
+*.log
