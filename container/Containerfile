@@ -1,0 +1,32 @@
+FROM docker.io/library/node:24-bookworm-slim
+
+ARG PI_VERSION=1.12.0
+
+# Pi, Git, Python und gängige Build-Werkzeuge.
+# --ignore-scripts: keine Installationsskripte aus npm ausführen.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        bash \
+        build-essential \
+        ca-certificates \
+        curl \
+        git \
+        jq \
+        python3 \
+        python3-pip \
+        ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
+
+# Agent arbeitet als normaler Benutzer, nicht als Root.
+USER node
+ENV HOME=/home/node
+WORKDIR /workspace
+
+# Modellkonfiguration (ohne Secret) und Entrypoint.
+COPY --chown=node:node config/models.json /opt/local-pi/models.json
+COPY container/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+USER node
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["--help"]
