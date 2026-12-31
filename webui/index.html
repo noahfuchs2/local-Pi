@@ -54,6 +54,8 @@
   </div>
 </div>
 
+<label style="font-weight:400"><input type="checkbox" id="continueSession" style="width:auto"> Letzte Session dieses Projekts fortsetzen (statt neuer Session)</label>
+
 <label for="prompt">Aufgabe an Pi</label>
 <textarea id="prompt">Erstelle in diesem Ordner ein einfaches Schachspiel als HTML, CSS und JavaScript ohne externe Abhängigkeiten: 8x8-Brett, alle Figuren, normales Ziehen und Schlagen, 2 Spieler an einem Gerät, Anzeige wer dran ist und ein Neustart-Button. Lege index.html, style.css und script.js an.</textarea>
 
@@ -64,7 +66,10 @@
 </div>
 
 <div id="status">Bereit.</div>
+<div id="stats" class="hint">Session: — · Tokens: — · Kosten: —</div>
 <pre id="output">(Noch keine Ausgabe)</pre>
+<label style="font-weight:400"><input type="checkbox" id="showRaw" style="width:auto"> Rohdaten anzeigen (alle Events von Pi als JSON)</label>
+<pre id="raw" hidden>(Keine Rohdaten)</pre>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -95,11 +100,44 @@ async function loadProjects(selectName) {
   refreshOpenButton();
 }
 
+function fmtNum(n) { return Number(n || 0).toLocaleString("de-DE"); }
+
+function updateStats(run) {
+  const s = run.stats || {};
+  const t = s.totals || {};
+  const parts = [];
+  parts.push("Session: " + (s.session_id ? String(s.session_id).slice(0, 8) + "…" : "—"));
+  if (s.model) parts.push("Modell: " + s.model);
+  if (s.thinking_level) parts.push("Thinking: " + s.thinking_level);
+  if (s.stop_reason) parts.push("Stop: " + s.stop_reason);
+  if (t.totalTokens || t.input || t.output) {
+    parts.push("Tokens: " + fmtNum(t.totalTokens) + " gesamt (Input " + fmtNum(t.input)
+      + " · Output " + fmtNum(t.output) + " · Cache " + fmtNum(t.cacheRead) + "/" + fmtNum(t.cacheWrite) + ")");
+  } else {
+    parts.push("Tokens: —");
+  }
+  if (t.cost_total > 0) {
+    parts.push("Kosten (Pi-Schätzung): $" + Number(t.cost_total).toFixed(4));
+  } else {
+    parts.push("Kosten: siehe Arena-Dashboard");
+  }
+  $("stats").textContent = parts.join(" · ");
+  if ($("showRaw").checked) {
+    $("raw").textContent = (run.events || []).map(e => JSON.stringify(e)).join("\n") || "(Keine Rohdaten)";
+  }
+}
+
+$("showRaw").addEventListener("change", () => {
+  $("raw").hidden = !$("showRaw").checked;
+  if (currentRun) pollRun();
+});
+
 async function pollRun() {
   if (!currentRun) return;
   const res = await fetch("/api/runs/" + currentRun);
   const run = await res.json();
   $("output").textContent = run.output || "(laufend …)";
+  updateStats(run);
   if (run.status === "running") {
     setStatus("Pi läuft …");
     return;
@@ -132,6 +170,7 @@ $("startBtn").addEventListener("click", async () => {
     project: selectedProject(),
     model: $("model").value,
     timeout: Number($("timeout").value),
+    continue_session: $("continueSession").checked,
     prompt: $("prompt").value.trim()
   };
   if (!body.project || !body.prompt) { setStatus("Bitte Projekt wählen und Aufgabe eingeben."); return; }
@@ -145,6 +184,8 @@ $("startBtn").addEventListener("click", async () => {
   $("startBtn").disabled = true;
   $("stopBtn").disabled = false;
   $("output").textContent = "(laufend …)";
+  $("stats").textContent = "Session: — · Tokens: — · Kosten: —";
+  $("raw").textContent = "(Keine Rohdaten)";
   setStatus("Pi läuft …");
   pollTimer = setInterval(pollRun, 1000);
   pollRun();
