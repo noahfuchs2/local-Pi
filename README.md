@@ -31,6 +31,22 @@ Danach:
 
 Im Container liegt das Projekt unter `/workspace`, Pi-Sessions in einem separaten Volume (`local-pi-agent`).
 
+## Weboberfläche (optional)
+
+Statt langer Terminal-Befehle gibt es eine kleine lokale Oberfläche
+(nur `127.0.0.1`, nur Python-Standardbibliothek, kein Extra-Download):
+
+```bash
+~/dev/local-Pi/start-webui.sh
+```
+
+Dann im Browser öffnen: <http://127.0.0.1:8765>
+
+Dort Projekt aus `~/dev/` wählen (oder neu erstellen), Modell und Aufgabe
+angeben, „Pi starten“ klicken – die Ausgabe läuft live mit, und eine
+vorhandene `index.html` kann direkt im Browser geöffnet werden.
+Pi arbeitet dabei wie gehabt nur im gewählten Projektordner im Container.
+
 ## Ressourcen anpassen
 
 ```bash
@@ -59,6 +75,7 @@ LOCAL_PI_TIMEOUT=1800 ./run-pi.sh . -p "..."   # 30 Min. hartes Zeitlimit
 | `setup.sh` | Host-Pakete, Key-Abfrage, API-Test, Image-Build |
 | `run-pi.sh` | Startet Pi rootless im Container (nur Projekt-Mount) |
 | `uninstall.sh` | Image/Volume/Key entfernen |
+| `start-webui.sh` + `webui/` | Lokale Weboberfläche auf 127.0.0.1:8765 |
 | `container/Containerfile` | Schlankes Node-Image mit Pi, Git, Python, Build-Tools |
 | `container/entrypoint.sh` | Kopiert `models.json` ins Pi-Volume, startet Pi |
 | `config/models.json` | Arena-Provider (ohne Secret – Key via `$ARENA_API_KEY`) |
