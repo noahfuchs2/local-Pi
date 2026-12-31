@@ -47,6 +47,16 @@ angeben, „Pi starten“ klicken – die Ausgabe läuft live mit, und eine
 vorhandene `index.html` kann direkt im Browser geöffnet werden.
 Pi arbeitet dabei wie gehabt nur im gewählten Projektordner im Container.
 
+Die WebUI nutzt Pis JSON-Modus und zeigt live, was Pi tut: Tool-Aufrufe
+(z. B. `bash`, `write`) mit Ergebnissen, Thinking- und Text-Ausgabe.
+Zusätzlich zeigt sie Session-ID, Thinking-Level, Token-Summen
+(Input/Output/Cache) und eine Kostenschätzung aus Pis Preisdaten
+(`config/models.json`: Opus $4/$20, Astra $8/$40 pro 1 Mio. Tokens).
+Die Original-Events von Pi lassen sich im Rohdaten-Bereich vollständig
+ansehen. Standardmäßig beginnt jeder Lauf eine **neue** Session; mit
+„Letzte Session fortsetzen“ wird per `-c` die letzte Session desselben
+Projekts weitergenutzt.
+
 ## Ressourcen anpassen
 
 ```bash

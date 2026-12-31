@@ -72,6 +72,9 @@ def public_run(run):
             "exit_code": run["exit_code"],
             "output": "".join(run["output"]),
             "created_at": run["created_at"],
+            "continue_session": bool(run.get("continue_session")),
+            "stats": dict(run.get("stats") or {}),
+            "events": list(run.get("events") or []),
         }
 
 
@@ -96,18 +99,61 @@ def result_text(result):
     return "\n".join(parts)[:500]
 
 
-def translate_event(obj):
-    """Pi-JSON-Events (siehe Pi-Doku 'JSON Event Stream') in lesbare Zeilen."""
+def add_usage_totals(stats, usage):
+    if not isinstance(usage, dict):
+        return
+    totals = stats.setdefault("totals", {
+        "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+    })
+    for key in ("input", "output", "cacheRead", "cacheWrite", "totalTokens"):
+        try:
+            totals[key] = int(totals.get(key) or 0) + int(usage.get(key) or 0)
+        except (TypeError, ValueError):
+            pass
+    cost = usage.get("cost") or {}
+    if isinstance(cost, dict) and cost.get("total") is not None:
+        try:
+            totals["cost_total"] = float(totals.get("cost_total") or 0) + float(cost["total"])
+        except (TypeError, ValueError):
+            pass
+    stats["last_usage"] = usage
+
+
+def translate_event(obj, run=None):
+    """Pi-JSON-Events (siehe Pi-Doku 'JSON Event Stream') in lesbare Zeilen.
+
+    Aktualisiert ausserdem die Statistiken des Laufs (Session-ID, Modell,
+    Thinking-Level, Token-/Kosten-Summen), die die WebUI anzeigt.
+    """
+    stats = (run or {}).get("stats")
     kind = obj.get("type")
     if kind == "session":
+        if stats is not None:
+            stats["session_id"] = obj.get("id")
+            stats["cwd"] = obj.get("cwd")
         return "● Session gestartet\n"
     if kind == "agent_start":
         return "▶ Pi arbeitet …\n"
+    if kind == "agent_end":
+        if stats is not None:
+            stats["will_retry"] = bool(obj.get("willRetry"))
+            stats["messages"] = len(obj.get("messages") or [])
+        return "↻ Pi setzt automatisch fort …\n" if obj.get("willRetry") else ""
     if kind == "agent_settled":
+        if stats is not None:
+            stats["aborted"] = bool(obj.get("aborted"))
         return "■ Abgeschlossen.\n"
+    if kind == "thinking_level_changed":
+        if stats is not None:
+            stats["thinking_level"] = obj.get("level")
+        return f"\n🧠 Thinking-Level: {obj.get('level')}\n"
     if kind == "compaction_start":
         return "… Kontext wird verdichtet …\n"
+    if kind == "compaction_end":
+        return "… Kontext verdichtet.\n"
     if kind == "message_update":
+        if stats is not None and isinstance(obj.get("usage"), dict):
+            stats["last_usage"] = obj["usage"]
         ev = obj.get("assistantMessageEvent") or {}
         et = ev.get("type")
         if et == "text_delta":
@@ -125,7 +171,19 @@ def translate_event(obj):
         return ""
     if kind == "message_end":
         message = obj.get("message") or {}
-        return "\n" if message.get("role") == "assistant" else ""
+        if message.get("role") != "assistant":
+            return ""
+        if stats is not None:
+            if message.get("model"):
+                stats["model"] = message["model"]
+            if message.get("stopReason"):
+                stats["stop_reason"] = message["stopReason"]
+            if message.get("errorMessage"):
+                stats["error_message"] = message["errorMessage"]
+            add_usage_totals(stats, message.get("usage"))
+        if message.get("stopReason") == "error" and message.get("errorMessage"):
+            return f"\n✗ Fehler: {message['errorMessage']}\n"
+        return "\n"
     if kind == "tool_execution_start":
         tool = obj.get("toolName", "?")
         return f"\n🔧 {tool}: {format_args(tool, obj.get('args'))}\n"
@@ -153,11 +211,21 @@ def pump_output(run, proc):
             stripped = line.strip()
             if not stripped:
                 continue
+            event_obj = None
             try:
                 obj = json.loads(stripped)
-                text = translate_event(obj) if isinstance(obj, dict) else ""
+                text = translate_event(obj, run) if isinstance(obj, dict) else ""
+                if isinstance(obj, dict):
+                    event_obj = obj
             except Exception:
                 text = line if line.endswith("\n") else line + "\n"
+                event_obj = {"type": "raw", "text": stripped}
+            if event_obj is not None:
+                with RUNS_LOCK:
+                    events = run.setdefault("events", [])
+                    events.append(event_obj)
+                    if len(events) > 2000:
+                        del events[: len(events) - 2000]
             if not text:
                 continue
             with RUNS_LOCK:
@@ -281,9 +349,15 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 env.pop("LOCAL_PI_TIMEOUT", None)
 
+            continue_session = bool(body.get("continue_session"))
+
             # --mode json: Pi sendet jede Aktion als Event, die WebUI zeigt
             # Tool-Aufrufe und Text live an statt erst am Ende.
-            cmd = [str(RUN_SCRIPT), str(target), "--model", model, "--mode", "json", "-p", prompt]
+            # -c setzt die letzte Session dieses Projekts fort statt einer neuen.
+            cmd = [str(RUN_SCRIPT), str(target), "--model", model]
+            if continue_session:
+                cmd.append("-c")
+            cmd += ["--mode", "json", "-p", prompt]
             try:
                 proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -300,6 +374,9 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "running",
                 "exit_code": None,
                 "output": [],
+                "events": [],
+                "stats": {},
+                "continue_session": continue_session,
                 "created_at": int(time.time()),
                 "proc": proc,
             }
