@@ -9,7 +9,7 @@ Git-Klon, und du übernimmst seine Änderungen mit einem Befehl.
 Für Linux Mint, Ubuntu und Debian:
 
 ```bash
-./lpi setup     # Pakete, Arena-Key, Image, Befehl `lpi` in ~/.local/bin
+./lpi setup     # Pakete, API-Keys, Image, Befehl `lpi` in ~/.local/bin
 lpi doctor      # prüft die Isolation auf deinem Rechner
 ```
 
@@ -40,6 +40,14 @@ Der Agent sieht nur, was committet ist. Dateien wie `.env` und offene Änderunge
 bleiben bei dir. Braucht er eine solche Datei, lege sie bewusst in seinen
 Arbeitsordner unter `~/.local/share/lpi/`.
 
+## OpenRouter
+
+`lpi setup` fragt optional nach einem OpenRouter-Key. Er gilt für alle Projekte und
+Tasks und liegt neben dem Arena-Key in `~/.config/local-pi/arena.env`
+(`OPENROUTER_API_KEY=…`, dort auch ändern oder löschen). In Pi wählst du die Modelle
+wie gewohnt mit `/model`. **Kein `/login`:** Damit läge der Key beim Agenten. Ein
+früherer Login wird beim nächsten Start aus dem Task entfernt.
+
 ## So ist es isoliert
 
 ```
@@ -56,14 +64,14 @@ Host                      Pod (eigener Netzwerk-Namespace mit Firewall)
   Konfiguration könnten Code starten. Änderungen kommen als Git-Bundle zurück.
 - **Netz:** Private Netze, Link-Local, VPN-Bereiche (100.64.0.0/10) und das eigene
   IPv6-Präfix sind gesperrt. Ausnahme ist DNS (Port 53) beim eingetragenen Nameserver.
-- **Key:** Er liegt nur im Gate-Container. Der Agent spricht mit dem Gate.
+- **Keys:** Sie liegen nur im Gate-Container. Der Agent spricht mit dem Gate.
 - **Fehlerfall:** Startet die Firewall nicht, startet auch der Agent nicht.
 
 ### Was nicht geschützt ist
 
 - Der Agent kann alles, was er sieht, ins Internet senden, also auch deinen Quellcode.
-- Er kann den Key zwar nicht lesen, aber über das Gate Guthaben verbrauchen. Setze
-  bei Arena ein Budget.
+- Er kann die Keys zwar nicht lesen, aber über das Gate Guthaben verbrauchen. Setze
+  bei Arena und OpenRouter ein Budget.
 - Übernommener Code läuft auf deinem Rechner mit deinen Rechten, sobald du ihn
   startest. `lpi apply` nennt Dateien, die besonders leicht Code ausführen.
 - Container teilen sich den Kernel mit dem Host. Eine Kernel-Lücke könnte die Grenze
