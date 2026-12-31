@@ -75,7 +75,8 @@ LOCAL_PI_TIMEOUT=1800 ./run-pi.sh . -p "..."   # 30 Min. hartes Zeitlimit
 | `setup.sh` | Host-Pakete, Key-Abfrage, API-Test, Image-Build |
 | `run-pi.sh` | Startet Pi rootless im Container (nur Projekt-Mount) |
 | `uninstall.sh` | Image/Volume/Key entfernen |
-| `start-webui.sh` + `webui/` | Lokale Weboberfläche auf 127.0.0.1:8765 |
+| `start-webui.sh` + `webui/` | Lokale Weboberfläche auf 127.0.0.1:8765 (mit Live-Tool-Anzeige) |
+| `check-isolation.sh` | Prüft die Container-Isolation gegen den Host |
 | `container/Containerfile` | Schlankes Node-Image mit Pi, Git, Python, Build-Tools |
 | `container/entrypoint.sh` | Kopiert `models.json` ins Pi-Volume, startet Pi |
 | `config/models.json` | Arena-Provider (ohne Secret – Key via `$ARENA_API_KEY`) |

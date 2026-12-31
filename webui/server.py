@@ -75,11 +75,93 @@ def public_run(run):
         }
 
 
+def format_args(tool, args):
+    if not isinstance(args, dict):
+        return str(args)[:300]
+    if tool == "bash" and args.get("command"):
+        return str(args["command"])[:300]
+    for key in ("path", "file_path", "pattern", "target"):
+        if args.get(key):
+            return str(args[key])[:300]
+    return json.dumps(args, ensure_ascii=False)[:300]
+
+
+def result_text(result):
+    if not isinstance(result, dict):
+        return ""
+    parts = []
+    for item in result.get("content") or []:
+        if isinstance(item, dict) and item.get("text"):
+            parts.append(str(item["text"]))
+    return "\n".join(parts)[:500]
+
+
+def translate_event(obj):
+    """Pi-JSON-Events (siehe Pi-Doku 'JSON Event Stream') in lesbare Zeilen."""
+    kind = obj.get("type")
+    if kind == "session":
+        return "● Session gestartet\n"
+    if kind == "agent_start":
+        return "▶ Pi arbeitet …\n"
+    if kind == "agent_settled":
+        return "■ Abgeschlossen.\n"
+    if kind == "compaction_start":
+        return "… Kontext wird verdichtet …\n"
+    if kind == "message_update":
+        ev = obj.get("assistantMessageEvent") or {}
+        et = ev.get("type")
+        if et == "text_delta":
+            return str(ev.get("delta") or "")
+        if et == "thinking_start":
+            return "\n💭 "
+        if et == "thinking_delta":
+            return str(ev.get("delta") or "")
+        if et == "thinking_end":
+            return "\n"
+        if et == "error":
+            err = ev.get("error") or {}
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            return f"\n✗ Fehler: {msg}\n"
+        return ""
+    if kind == "message_end":
+        message = obj.get("message") or {}
+        return "\n" if message.get("role") == "assistant" else ""
+    if kind == "tool_execution_start":
+        tool = obj.get("toolName", "?")
+        return f"\n🔧 {tool}: {format_args(tool, obj.get('args'))}\n"
+    if kind == "tool_execution_update":
+        text = result_text(obj.get("partialResult"))
+        return f"  … {text}\n" if text.strip() else ""
+    if kind == "tool_execution_end":
+        tool = obj.get("toolName", "?")
+        failed = bool(obj.get("isError"))
+        ms = obj.get("durationMs")
+        dauer = ""
+        if isinstance(ms, (int, float)):
+            dauer = f" ({ms / 1000:.1f}s)" if ms >= 1000 else f" ({int(ms)}ms)"
+        text = result_text(obj.get("result")) if tool == "bash" else ""
+        line = f"\n{'✗' if failed else '✓'} {tool} fertig{dauer}\n"
+        if text.strip():
+            line += f"  {text}\n"
+        return line
+    return ""
+
+
 def pump_output(run, proc):
     try:
         for line in proc.stdout:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+                text = translate_event(obj) if isinstance(obj, dict) else ""
+            except Exception:
+                text = line if line.endswith("\n") else line + "\n"
+            if not text:
+                continue
             with RUNS_LOCK:
-                run["output"].append(line)
+                run["output"].append(text)
                 total = sum(len(x) for x in run["output"])
                 while total > MAX_OUTPUT and run["output"]:
                     total -= len(run["output"].pop(0))
@@ -199,7 +281,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 env.pop("LOCAL_PI_TIMEOUT", None)
 
-            cmd = [str(RUN_SCRIPT), str(target), "--model", model, "-p", prompt]
+            # --mode json: Pi sendet jede Aktion als Event, die WebUI zeigt
+            # Tool-Aufrufe und Text live an statt erst am Ende.
+            cmd = [str(RUN_SCRIPT), str(target), "--model", model, "--mode", "json", "-p", prompt]
             try:
                 proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

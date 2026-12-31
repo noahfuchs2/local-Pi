@@ -8,3 +8,6 @@ README.md
 setup.sh
 run-pi.sh
 uninstall.sh
+check-isolation.sh
+start-webui.sh
+webui
