@@ -1,99 +1,86 @@
 # local-Pi
 
-Pi als Coding-Agent auf Linux Mint – in einem **rootless Podman**-Container, ohne VM und ohne Bestätigungsdialoge bei jedem Befehl.
+`lpi` startet den Coding-Agenten Pi autonom in rootless Podman. Statt jeden Befehl
+zu bestätigen, prüfst du am Ende das Ergebnis: Der Agent arbeitet in einem eigenen
+Git-Klon, und du übernimmst seine Änderungen mit einem Befehl.
 
-## Idee
+## Einrichten
 
-- **Kein Human-in-the-Loop:** Pi arbeitet autonom.
-- **Technische Grenze statt Dialoge:** Der Container sieht nur das angegebene Projektverzeichnis, keine Host-Credentials (`~/.ssh`, `~/.config`, Docker-Socket …).
-- **Wenig RAM:** Standardlimits 2 GiB RAM / 3 GiB inkl. Swap / 256 Prozesse.
-- **Modelle über die Arena API:**
-  - Claude Opus 5.6 (`arena-claude/claude-opus-5-6`) für bestehende Codebasen, Debugging, Refactoring
-  - GPT-6.3 Astra (`arena-openai/gpt-6.3-astra`) für neue Web-Apps, Frontend, UI
-
-## Start
+Für Linux Mint, Ubuntu und Debian:
 
 ```bash
-chmod +x setup.sh run-pi.sh uninstall.sh container/entrypoint.sh
-./setup.sh
+./lpi setup     # Pakete, Arena-Key, Image, Befehl `lpi` in ~/.local/bin
+lpi doctor      # prüft die Isolation auf deinem Rechner
 ```
 
-Das Setup installiert fehlende Pakete (Podman & rootless-Unterstützung, Git, curl, jq), fragt einmalig den Arena-Key ab, speichert ihn als `~/.config/local-pi/arena.env` (Rechte `0600`, **nie** ins Repo), testet die Arena-API und baut das Image `local-pi:latest`.
-
-Danach:
+## Arbeiten
 
 ```bash
-./run-pi.sh /pfad/zu/deinem/projekt
-./run-pi.sh . -p "Analysiere das Projekt, führe die Tests aus und behebe die wichtigsten Fehler."
-./run-pi.sh . --model arena-claude/claude-opus-5-6
-./run-pi.sh . --model arena-openai/gpt-6.3-astra
+cd ~/dev/mein-projekt
+lpi                                  # interaktiv
+lpi run "Behebe die fehlschlagenden Tests"
+lpi diff                             # ansehen
+lpi apply                            # in den aktuellen Branch übernehmen
 ```
 
-Im Container liegt das Projekt unter `/workspace`, Pi-Sessions in einem separaten Volume (`local-pi-agent`).
-
-## Weboberfläche (optional)
-
-Statt langer Terminal-Befehle gibt es eine kleine lokale Oberfläche
-(nur `127.0.0.1`, nur Python-Standardbibliothek, kein Extra-Download):
-
-```bash
-~/dev/local-Pi/start-webui.sh
-```
-
-Dann im Browser öffnen: <http://127.0.0.1:8765>
-
-Dort Projekt aus `~/dev/` wählen (oder neu erstellen), Modell und Aufgabe
-angeben, „Pi starten“ klicken – die Ausgabe läuft live mit, und eine
-vorhandene `index.html` kann direkt im Browser geöffnet werden.
-Pi arbeitet dabei wie gehabt nur im gewählten Projektordner im Container.
-
-Die WebUI nutzt Pis JSON-Modus und zeigt live, was Pi tut: Tool-Aufrufe
-(z. B. `bash`, `write`) mit Ergebnissen, Thinking- und Text-Ausgabe.
-Zusätzlich zeigt sie Session-ID, Thinking-Level, Token-Summen
-(Input/Output/Cache) und eine Kostenschätzung aus Pis Preisdaten
-(`config/models.json`: Opus $4/$20, Astra $8/$40 pro 1 Mio. Tokens).
-Die Original-Events von Pi lassen sich im Rohdaten-Bereich vollständig
-ansehen. Standardmäßig beginnt jeder Lauf eine **neue** Session; mit
-„Letzte Session fortsetzen“ wird per `-c` die letzte Session desselben
-Projekts weitergenutzt.
-
-## Ressourcen anpassen
-
-```bash
-LOCAL_PI_MEMORY=3g LOCAL_PI_MEMORY_SWAP=4g ./run-pi.sh /pfad/zu/deinem/projekt
-LOCAL_PI_TIMEOUT=1800 ./run-pi.sh . -p "..."   # 30 Min. hartes Zeitlimit
-```
-
-## Sicherheitshinweise
-
-- Der Arena-Key wird als Umgebungsvariable in den Container gegeben und ist dort für Prozesse lesbar. Deshalb: **separaten Key mit kleinem Budget verwenden**, keine weiteren Credentials in den Container geben, Key nie committen oder loggen.
-- Der Container hat Internetzugriff (Pakete, Git, Arena-API) – das ist gewollt, bedeutet aber: Nur vertrauenswürdige Projekte/Extensions darin ausführen.
-- Vor großen Läufen einen Git-Checkpoint machen (`git commit`), dann sind Agent-Änderungen jederzeit rückgängig zu machen.
-- `run-pi.sh` verweigert `/` und dein komplettes Home-Verzeichnis als Projekt.
-
-## Deinstallieren
-
-```bash
-./uninstall.sh              # Image + Session-Volume entfernen
-./uninstall.sh --purge-key  # zusätzlich die lokale Arena-Key-Datei löschen
-```
-
-## Dateien
-
-| Datei | Zweck |
+| Ziel | Befehl |
 |---|---|
-| `setup.sh` | Host-Pakete, Key-Abfrage, API-Test, Image-Build |
-| `run-pi.sh` | Startet Pi rootless im Container (nur Projekt-Mount) |
-| `uninstall.sh` | Image/Volume/Key entfernen |
-| `start-webui.sh` + `webui/` | Lokale Weboberfläche auf 127.0.0.1:8765 (mit Live-Tool-Anzeige) |
-| `check-isolation.sh` | Prüft die Container-Isolation gegen den Host |
-| `container/Containerfile` | Schlankes Node-Image mit Pi, Git, Python, Build-Tools |
-| `container/entrypoint.sh` | Kopiert `models.json` ins Pi-Volume, startet Pi |
-| `config/models.json` | Arena-Provider (ohne Secret – Key via `$ARENA_API_KEY`) |
+| Modell wählen | `lpi -m opus` oder `lpi -m astra` |
+| Letzte Session fortsetzen | `lpi -c` |
+| Zweiter Agent parallel | `lpi -t login run "Baue den Login"` |
+| Dessen Änderungen übernehmen | `lpi -t login apply` |
+| Dev-Server im Browser öffnen | `lpi -p 3000`, dann <http://localhost:3000> |
+| Eigene neue Commits weitergeben | `lpi sync` |
+| Log mitgeben | `cat fehler.log \| lpi run "Finde die Ursache"` |
+| Optionen direkt an Pi | `lpi -- --thinking max` |
 
-## Fehlerbehebung
+`lpi help` zeigt alle Befehle und Einstellungen.
 
-- **Podman fehlt:** `sudo apt install podman uidmap slirp4netns fuse-overlayfs`, danach `podman run --rm docker.io/library/hello-world` (ohne `sudo`) testen.
-- **Modell fehlt in Pi:** Image neu bauen (`./setup.sh`), Pi speichert die Modellliste im Volume.
-- **Dateien gehören „Root“:** Container immer rootless und ohne `sudo` starten (`--userns=keep-id` ist gesetzt).
-- **Speicher zu knapp:** andere Programme schließen, dann `LOCAL_PI_MEMORY`/`LOCAL_PI_MEMORY_SWAP` vorsichtig erhöhen.
+Der Agent sieht nur, was committet ist. Dateien wie `.env` und offene Änderungen
+bleiben bei dir. Braucht er eine solche Datei, lege sie bewusst in seinen
+Arbeitsordner unter `~/.local/share/lpi/`.
+
+## So ist es isoliert
+
+```
+Host                      Pod (eigener Netzwerk-Namespace mit Firewall)
+~/dev/projekt             ┌ gate: kennt den Key, setzt die Firewall
+   │ git (nur Commits)    │   ▲ 127.0.0.1:4180
+   ▼                      │   │
+~/.local/share/lpi/… ─────┤ pi: Agent ohne Capabilities, Root read-only
+                          └   → Internet offen, Heimnetz und Host gesperrt
+```
+
+- **Dateien:** Eingebunden sind nur der Arbeitsklon und ein Home-Volume pro Task.
+- **Git:** Der Host führt kein `git` im Repo des Agenten aus, denn dessen Hooks und
+  Konfiguration könnten Code starten. Änderungen kommen als Git-Bundle zurück.
+- **Netz:** Private Netze, Link-Local, VPN-Bereiche (100.64.0.0/10) und das eigene
+  IPv6-Präfix sind gesperrt. Ausnahme ist DNS (Port 53) beim eingetragenen Nameserver.
+- **Key:** Er liegt nur im Gate-Container. Der Agent spricht mit dem Gate.
+- **Fehlerfall:** Startet die Firewall nicht, startet auch der Agent nicht.
+
+### Was nicht geschützt ist
+
+- Der Agent kann alles, was er sieht, ins Internet senden, also auch deinen Quellcode.
+- Er kann den Key zwar nicht lesen, aber über das Gate Guthaben verbrauchen. Setze
+  bei Arena ein Budget.
+- Übernommener Code läuft auf deinem Rechner mit deinen Rechten, sobald du ihn
+  startest. `lpi apply` nennt Dateien, die besonders leicht Code ausführen.
+- Container teilen sich den Kernel mit dem Host. Eine Kernel-Lücke könnte die Grenze
+  durchbrechen, halte das System also aktuell.
+
+## Aufbau
+
+| Pfad | Zweck |
+|---|---|
+| `lpi` | Der Befehl auf dem Host |
+| `config/` | Modelle, Pi-Einstellungen und Arbeitsregeln (`AGENTS.md`) |
+| `container/firewall.sh` | nftables-Regeln |
+| `container/gate.mjs` | Key-Gateway |
+| `container/doctor.sh` | Isolationsprüfung von innen |
+| `tests/` | `run.sh` (Ablauf), `firewall.sh` (echtes nftables) |
+
+Nach Änderungen an `config/` oder `container/`: `lpi build`.
+
+Pi-Einstellungen gelten pro Task und bleiben erhalten. `config/settings.json` ist
+nur die Vorlage für neue Tasks.

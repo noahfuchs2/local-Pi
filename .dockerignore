@@ -1,13 +1,4 @@
-# Nur die für den Image-Build nötigen Dateien in den Build-Kontext
-.git
-arena.env
-.env
-.env.*
-*.log
-README.md
-setup.sh
-run-pi.sh
-uninstall.sh
-check-isolation.sh
-start-webui.sh
-webui
+# Nur das Nötige in den Build-Kontext
+*
+!container
+!config

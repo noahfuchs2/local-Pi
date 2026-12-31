@@ -1,32 +1,37 @@
 FROM docker.io/library/node:24-bookworm-slim
 
 ARG PI_VERSION=1.12.0
+ARG PNPM_VERSION=12.31.0
+ARG UV_VERSION=0.14.0
+ARG PLAYWRIGHT_VERSION=1.66.1
+# 1 = Systembibliotheken für Chromium/Playwright mitinstallieren
+ARG WITH_BROWSER=1
 
-# Pi, Git, Python und gängige Build-Werkzeuge.
-# --ignore-scripts: keine Installationsskripte aus npm ausführen.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash \
-        build-essential \
-        ca-certificates \
-        curl \
-        git \
-        jq \
-        python3 \
-        python3-pip \
-        ripgrep \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
+        bash build-essential ca-certificates curl fd-find file git iproute2 jq \
+        less nftables openssh-client procps python3 python3-pip python3-venv \
+        ripgrep shellcheck sqlite3 tini unzip \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+    && npm install -g --ignore-scripts \
+        "@earendil-works/pi-coding-agent@${PI_VERSION}" "pnpm@${PNPM_VERSION}" \
+    && pip3 install --break-system-packages --no-cache-dir "uv==${UV_VERSION}" \
+    && if [ "$WITH_BROWSER" = 1 ]; then \
+        npx --yes "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium; fi \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
 
-# Agent arbeitet als normaler Benutzer, nicht als Root.
+COPY config/ /opt/lpi/config/
+COPY container/*.sh container/*.mjs /opt/lpi/
+RUN chmod -R a+rX /opt/lpi && chmod a+x /opt/lpi/*.sh
+
+# Alles Veränderliche liegt in /home/node (Volume), der Rest ist read-only.
+ENV HOME=/home/node \
+    NPM_CONFIG_PREFIX=/home/node/.local \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PI_SKIP_VERSION_CHECK=1 \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/node/.local/bin
+
 USER node
-ENV HOME=/home/node
 WORKDIR /workspace
-
-# Modellkonfiguration (ohne Secret) und Entrypoint.
-COPY --chown=node:node config/models.json /opt/local-pi/models.json
-COPY container/entrypoint.sh /usr/local/bin/entrypoint.sh
-
-USER node
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["--help"]
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/lpi/entrypoint.sh"]
+CMD ["pi"]

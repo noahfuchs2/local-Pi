@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Podman-Ersatz für tests/run.sh: protokolliert Aufrufe und führt die
+# Skripte aus container/ direkt auf dem gemounteten Ordner aus.
+set -euo pipefail
+printf '%q ' "$@" >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+case "$1 ${2:-}" in
+    "container exists") [ -e "$FAKE_RUNNING" ]; exit ;;
+    "exec "*) [ -z "${FAKE_GATE_BROKEN:-}" ]; exit ;;
+esac
+[ "$1" = run ] || exit 0
+work=""; bundle=""; script=""; prev=""
+for arg in "$@"; do
+    case "$prev" in
+        -v) case "$arg" in
+                *:/workspace) work="${arg%:/workspace}" ;;
+                *:/run/lpi.bundle:ro) bundle="${arg%:/run/lpi.bundle:ro}" ;;
+            esac ;;
+        --entrypoint) script="$arg" ;;
+    esac
+    prev="$arg"
+done
+export IN_CONTAINER=1 LPI_WORKSPACE="$work" LPI_BUNDLE="$bundle"
+export GIT_AUTHOR_NAME=Pi GIT_AUTHOR_EMAIL=pi@x GIT_COMMITTER_NAME=Pi GIT_COMMITTER_EMAIL=pi@x
+case "$script" in
+    /opt/lpi/ws-*)
+        while [ "$1" != "$LPI_IMAGE" ]; do shift; done
+        shift
+        exec "$REPO/container/$(basename "$script")" "$@" ;;
+    "") cd "$work" && exec bash -c "${FAKE_AGENT:-true}" ;;
+esac

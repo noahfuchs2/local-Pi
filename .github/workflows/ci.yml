@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pakete
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman passt catatonit uidmap fuse-overlayfs nftables shellcheck
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Shellcheck
+        run: shellcheck -e SC2329,SC2317 lpi container/*.sh tests/run.sh tests/firewall.sh tests/fake-podman
+      - name: Ablauf
+        run: tests/run.sh
+      - name: Firewall
+        run: tests/firewall.sh
+      - name: Image und Isolation mit echtem Podman
+        run: |
+          LPI_BROWSER=0 ./lpi build
+          ./lpi doctor --skip-api

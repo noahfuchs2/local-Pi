@@ -1,0 +1,6 @@
+{
+  "defaultProvider": "arena-claude",
+  "defaultModel": "claude-opus-5-6",
+  "defaultThinkingLevel": "high",
+  "defaultProjectTrust": "always"
+}
