@@ -49,6 +49,14 @@ const server = http.createServer((req, res) => {
     path: url.pathname + url.search,
     headers,
   }, (up) => {
+    // Cloudflare vor Arena hält Code im Verlauf manchmal für einen Angriff und
+    // antwortet mit einer HTML-Seite, die Pi sonst roh anzeigen würde.
+    if (up.headers['cf-mitigated'] === 'challenge') {
+      up.resume();
+      return fail(res, 403, 'Cloudflare vor der Arena-API hat diese Anfrage blockiert, vermutlich '
+        + 'wegen Code im Verlauf. Mit /tree vor die letzte Ausgabe zurückgehen oder /new starten. '
+        + `Ray-ID für den Arena-Support: ${up.headers['cf-ray'] || 'unbekannt'}`);
+    }
     const responseHeaders = { ...up.headers };
     delete responseHeaders.connection;
     delete responseHeaders['keep-alive'];
