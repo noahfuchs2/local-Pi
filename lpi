@@ -28,6 +28,7 @@ lpi – Pi autonom und isoliert in rootless Podman
   lpi apply [--squash]    Änderungen in den aktuellen Branch übernehmen
   lpi sync                Neue eigene Commits an den Agenten weitergeben
   lpi list                Alle Agenten-Arbeitsbereiche zeigen
+  lpi report              Kosten dieses Projekts: wofür, welches Modell, warum
   lpi shell               Shell im Container
   lpi rm                  Arbeitsbereich samt Sessions löschen
 
@@ -43,6 +44,8 @@ Optionen:
   -c, --continue          Letzte Session fortsetzen
   -p, --port PORT         Port auf 127.0.0.1 freigeben (mehrfach möglich)
   -y, --yes               Rückfragen von lpi bejahen
+  --all, --days N         Nur report: alle Projekte, nur die letzten N Tage
+  --json, --requests      Nur report: zum Weiterverarbeiten, auch je Anfrage
   --                      Alles danach geht direkt an Pi
 
 Umgebung: LPI_MEMORY (MiB, Standard: halber RAM, min. 2048), LPI_PIDS (1024),
@@ -53,16 +56,21 @@ EOF
 # --- Argumente ---------------------------------------------------------------
 CMD=""; TASK="main"; DIR="."; YES=0
 WORDS=(); PI_ARGS=(); PORTS=(); GIT_ARGS=()
-SQUASH=0; SKIP_API=0
+SQUASH=0; SKIP_API=0; ALL=0; TASK_SET=0; REPORT_ARGS=()
 
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            -t|--task|-C|--dir|-m|--model|-p|--port)
+            -t|--task|-C|--dir|-m|--model|-p|--port|--days)
                 [ "$#" -ge 2 ] || die "$1 braucht einen Wert." ;;
         esac
         case "$1" in
-            -t|--task) TASK="$2"; shift ;;
+            -t|--task) TASK="$2"; TASK_SET=1; shift ;;
+            --all) ALL=1 ;;
+            --days)
+                [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--days braucht eine Zahl."
+                REPORT_ARGS+=(--days "$2"); shift ;;
+            --json|--requests) REPORT_ARGS+=("$1") ;;
             -C|--dir) DIR="$2"; shift ;;
             -m|--model)
                 case "$2" in
@@ -95,7 +103,7 @@ parse_args() {
 }
 
 # --- Projekt und Arbeitsbereich ----------------------------------------------
-PROJECT=""; ID=""; WS=""; POD=""; VOLUME=""
+PROJECT=""; ID=""; WS=""; POD=""; VOLUME=""; LEDGER=""
 
 locate() {
     [ -d "$DIR" ] || die "Ordner existiert nicht: $DIR"
@@ -174,7 +182,29 @@ USERNS="keep-id:uid=1000,gid=1000"
 running() { podman container exists "$1-pi"; }
 OPENROUTER_FLAG=() # von start_pod gesetzt: sagt dem Agenten, dass das Gate OpenRouter kann
 
-stop_pod() { podman pod rm -f -t 3 "$1" >/dev/null 2>&1 || true; }
+# Kostenbuch: Die Zahlen kommen aus dem Gate, schreiben kann nur der Host.
+open_ledger() {
+    (umask 077; mkdir -p "$STATE/ledger/$ID"
+        basename -- "$PROJECT" > "$STATE/ledger/$ID/project")
+    LEDGER="$STATE/ledger/$ID/$TASK.jsonl"
+}
+
+usage_lines() { podman logs "$1-gate" 2>/dev/null | sed -n 's/^lpi-usage //p'; }
+
+session_cost() { # Summe dieses Laufs
+    usage_lines "$1" | awk 'match($0, /"cost":[0-9.eE+-]+/) { sum += substr($0, RSTART + 7, RLENGTH - 7); n++ }
+        END { if (n) printf "%d Anfragen, $%.2f", n, sum }'
+}
+
+stop_pod() {
+    # Erst der Agent, damit das Gate abgebrochene Anfragen noch verbucht. Dann
+    # einsammeln, bevor der Container samt Ausgabe verschwindet.
+    if [ -n "$LEDGER" ]; then
+        podman stop -t 3 "$1-pi" >/dev/null 2>&1 || true
+        (umask 077; usage_lines "$1" >> "$LEDGER") || true
+    fi
+    podman pod rm -f -t 3 "$1" >/dev/null 2>&1 || true
+}
 
 start_pod() { # Pod-Name, Key
     local pod="$1" key="$2" orkey port args=()
@@ -189,6 +219,7 @@ start_pod() { # Pod-Name, Key
     ARENA_API_KEY="$key" OPENROUTER_API_KEY="$orkey" podman run -d --pod "$pod" --name "$pod-gate" \
         --user 0:0 --cap-drop=ALL --cap-add=NET_ADMIN,SETUID,SETGID \
         --security-opt=no-new-privileges --read-only --memory 256m --pids-limit 64 \
+        --log-driver=k8s-file \
         -e ARENA_API_KEY -e OPENROUTER_API_KEY --entrypoint /opt/lpi/gate.sh "$IMAGE" >/dev/null
     local _
     for _ in $(seq 50); do
@@ -245,18 +276,22 @@ cmd_start() { # pi | run | bash
     key="$(read_key ARENA_API_KEY)"
     [ -n "$key" ] || die "Kein Arena-Key. Zuerst: lpi setup"
     create_workspace
+    open_ledger
     case "$mode" in
         run) [ -t 0 ] || tty=(-i) ;; # erlaubt: cat log | lpi run "…"
         *)   { [ -t 0 ] && [ -t 1 ]; } || die "Interaktiv nur im Terminal. Sonst: lpi run \"…\""
              tty=(-it) ;;
     esac
     start_pod "$POD" "$key"
-    local rc=0
+    local rc=0 cost
+    tty+=(-v "$STATE/ledger/$ID:/run/lpi/ledger:ro" -e "LPI_TASK=$TASK")
     if [ "$mode" = run ]; then
         agent "$POD" "$WS/work" "$VOLUME" "${tty[@]}" -- run "${PI_ARGS[@]}" -- "${WORDS[*]}" || rc=$?
     else
         agent "$POD" "$WS/work" "$VOLUME" "${tty[@]}" -- "$mode" "${PI_ARGS[@]}" || rc=$?
     fi
+    cost="$(session_cost "$POD" || true)"
+    [ -z "$cost" ] || note "Diese Sitzung: $cost. Wofür: lpi report"
     [ "$mode" = bash ] || note "Ansehen: lpi diff$(task_flag)   Übernehmen: lpi apply$(task_flag)"
     return "$rc"
 }
@@ -366,11 +401,56 @@ cmd_rm() {
     locate
     need_workspace
     confirm "Task '$TASK' löschen? Nicht übernommene Arbeit und Sessions sind dann weg." || return 1
+    open_ledger
     stop_pod "$POD"
+    # Die Kosten stehen im Kostenbuch, die Ursachen nur in den Sessions.
+    if podman volume exists "$VOLUME"; then
+        (umask 077; report_container -v "$VOLUME:/data:ro" -- --context /data \
+            >> "$STATE/ledger/$ID/$TASK.context.jsonl") \
+            || note "Warnung: Ursachen für lpi report nicht gesichert (lpi build?)."
+    fi
     podman volume rm -f "$VOLUME" >/dev/null
     rm -rf -- "$WS"
     rmdir -- "$STATE/$ID" 2>/dev/null || true
     git -C "$PROJECT" update-ref -d "refs/lpi/$TASK"
+}
+
+report_container() { # Podman-Extras… -- Argumente für report.mjs
+    local extra=()
+    while [ "$1" != -- ]; do extra+=("$1"); shift; done
+    shift
+    podman run "${HARDEN[@]}" --network none --userns "$USERNS" --memory 1g \
+        "${extra[@]}" --entrypoint /usr/local/bin/node "$IMAGE" /opt/lpi/report.mjs "$@"
+}
+
+cmd_report() {
+    need_podman
+    [ "$ALL" = 1 ] || locate
+    [ "$TASK_SET" = 0 ] || REPORT_ARGS+=(--task "$TASK")
+    local dir ws id task live mounts=() rc=0
+    live="$(mktemp -d)"
+    for dir in "$STATE"/ledger/*/; do
+        [ -d "$dir" ] || continue
+        id="$(basename -- "$dir")"
+        [ "$ALL" = 1 ] || [ "$id" = "$ID" ] || continue
+        mounts+=(-v "${dir%/}:/data/ledger/$id:ro")
+    done
+    for ws in "$STATE"/*/*/; do
+        [ -f "$ws/project" ] || continue
+        task="$(basename -- "$ws")"
+        id="$(basename -- "$(dirname -- "$ws")")"
+        [ "$ALL" = 1 ] || [ "$id" = "$ID" ] || continue
+        if running "lpi-$id-$task"; then # noch nicht eingesammelt
+            mkdir -p "$live/$id"
+            usage_lines "lpi-$id-$task" > "$live/$id/$task.jsonl" || true
+        fi
+        if podman volume exists "lpi-$id-$task-home"; then
+            mounts+=(-v "lpi-$id-$task-home:/data/sessions/$id/$task:ro")
+        fi
+    done
+    report_container "${mounts[@]}" -v "$live:/data/live:ro" -- --data /data "${REPORT_ARGS[@]}" || rc=$?
+    rm -rf -- "$live"
+    return "$rc"
 }
 
 cmd_build() {
@@ -437,7 +517,7 @@ cmd_doctor() {
     if [ "$SKIP_API" = 1 ]; then key="dummy"; fi
     [ -n "$key" ] || die "Kein Arena-Key. Zuerst: lpi setup"
     tmp="$(mktemp -d "$HOME/.lpi-doctor.XXXXXX")"
-    mkdir "$tmp/work"
+    mkdir "$tmp/work" "$tmp/ledger"
     echo geheim > "$tmp/sentinel"
 
     # Nur Ziele testen, die der Host selbst erreicht. Sonst sagt der Test nichts.
@@ -457,6 +537,7 @@ s=socket.create_server(("0.0.0.0",0)); print(s.getsockname()[1]); time.sleep(120
 
     start_pod "$pod" "$key"
     agent "$pod" "$tmp/work" "$pod-home" -e "LPI_SENTINEL=$tmp/sentinel" \
+        -v "$tmp/ledger:/run/lpi/ledger:ro" \
         -e "LPI_SKIP_API=$SKIP_API" -e "LPI_BLOCKED_TARGETS=${targets[*]}" -- doctor || rc=$?
     stop_pod "$pod"
     podman volume rm -f "$pod-home" >/dev/null 2>&1 || true
@@ -467,7 +548,7 @@ s=socket.create_server(("0.0.0.0",0)); print(s.getsockname()[1]); time.sleep(120
 }
 
 cmd_uninstall() {
-    confirm "Image, alle Arbeitsbereiche und Sessions löschen?" || return 1
+    confirm "Image, alle Arbeitsbereiche, Sessions und das Kostenbuch löschen?" || return 1
     local name
     while read -r name; do stop_pod "$name"; done < <(podman pod ls --format '{{.Name}}' | grep '^lpi-' || true)
     while read -r name; do podman volume rm -f "$name" >/dev/null; done \
@@ -484,7 +565,7 @@ case "$CMD" in
     run)
         [ "${#WORDS[@]}" -gt 0 ] || die "Aufgabe fehlt: lpi run \"…\""
         cmd_start run ;;
-    diff|apply|sync|list|shell|rm|build|setup|doctor|uninstall) "cmd_$CMD" ;;
+    diff|apply|sync|list|report|shell|rm|build|setup|doctor|uninstall) "cmd_$CMD" ;;
     help) usage ;;
     *) die "Unbekannter Befehl: $CMD (siehe lpi help)" ;;
 esac

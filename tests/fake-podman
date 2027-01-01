@@ -1,13 +1,39 @@
 #!/usr/bin/env bash
 # Podman-Ersatz für tests/run.sh: protokolliert Aufrufe und führt die
 # Skripte aus container/ direkt auf dem gemounteten Ordner aus.
+# FAKE_GATE_LOG spielt die Ausgabe des Gates, FAKE_VOLUMES enthält die Volumes.
 set -euo pipefail
 printf '%q ' "$@" >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
 case "$1 ${2:-}" in
     "container exists") [ -e "$FAKE_RUNNING" ]; exit ;;
     "exec "*) [ -z "${FAKE_GATE_BROKEN:-}" ]; exit ;;
+    "pod create") while [ "$1" != --name ]; do shift; done; touch "$FAKE_LOG.pod.$2"; exit ;;
+    "pod rm") rm -f "$FAKE_LOG.pod.${!#}"; exit ;;
+    "logs "*) [ -e "$FAKE_LOG.pod.${2%-gate}" ] || exit 125
+              cat "${FAKE_GATE_LOG:-/dev/null}"; exit ;;
+    "volume exists") [ -d "${FAKE_VOLUMES:-/nirgends}/$3" ]; exit ;;
 esac
 [ "$1" = run ] || exit 0
+# report.mjs: die Mounts als Links unter einem Wurzelordner nachbauen.
+if [[ " $* " == *" /opt/lpi/report.mjs "* ]]; then
+    root="$(mktemp -d)"; prev=""
+    for arg in "$@"; do
+        if [ "$prev" = -v ]; then
+            IFS=: read -r src dst _ <<<"$arg"
+            [[ "$src" == /* ]] || src="$FAKE_VOLUMES/$src"
+            mkdir -p "$root/$(dirname "$dst")"
+            cp -r "$src" "$root/$dst"
+        fi
+        prev="$arg"
+    done
+    while [ "$1" != /opt/lpi/report.mjs ]; do shift; done
+    shift
+    args=()
+    for arg in "$@"; do [[ "$arg" == /data* ]] && arg="$root$arg"; args+=("$arg"); done
+    node "$REPO/container/report.mjs" "${args[@]}"
+    rm -rf "$root"
+    exit
+fi
 work=""; bundle=""; script=""; prev=""
 for arg in "$@"; do
     case "$prev" in

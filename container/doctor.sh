@@ -14,6 +14,7 @@ http_is() { [ "$(http_code "$1")" = "$2" ]; }
 no_sockets() { [ -z "$(find /run /var/run -name '*.sock' 2>/dev/null)" ]; }
 # [g] verhindert, dass grep sich selbst findet
 gate_hidden() { ! grep -qs '[g]ate\.mjs' /proc/[0-9]*/cmdline; }
+ro_mount() { grep -Eq "^[^ ]+ $1 [^ ]+ ro[, ]" /proc/mounts; }
 write_ws() { echo test > /workspace/.lpi-doctor && rm /workspace/.lpi-doctor; }
 
 echo "Rechte"
@@ -27,6 +28,7 @@ echo "Dateisystem"
 check "Root-Dateisystem ist read-only" grep -Eq '^[^ ]+ / [^ ]+ ro[, ]' /proc/mounts
 check "/workspace ist beschreibbar" write_ws
 check "Host-Datei ist unsichtbar" not test -e "${LPI_SENTINEL:?}"
+check "Kostenbuch ist nur lesbar" ro_mount /run/lpi/ledger
 check "keine Podman-/Docker-Sockets" no_sockets
 echo "Geheimnisse"
 check "Arena-Key nicht in der Umgebung" test -z "${ARENA_API_KEY:-}"
@@ -41,6 +43,7 @@ done
 [ -n "${LPI_BLOCKED_TARGETS:-}" ] || echo "  --    Heimnetz: kein Ziel gefunden, das vom Host aus erreichbar ist"
 echo "Modelle"
 check "Gate lässt nur die Modell-APIs durch" http_is http://127.0.0.1:4180/admin 403
+check "Kostenbuch des Gates abfragbar" http_is http://127.0.0.1:4180/lpi/usage 200
 if [ "${LPI_SKIP_API:-0}" = 1 ]; then
     echo "  --    Arena-API übersprungen"
 else

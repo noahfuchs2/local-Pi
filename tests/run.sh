@@ -10,7 +10,7 @@ export LPI_IMAGE=test LPI_STATE="$T/state" LPI_KEY_FILE="$T/key"
 export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
 git config --global user.name Test; git config --global user.email t@x
 git config --global init.defaultBranch main
-unset ARENA_API_KEY
+unset ARENA_API_KEY LPI_OPENROUTER
 echo 'ARENA_API_KEY=geheimer-key' > "$T/key"
 P="$T/My App"
 fails=0
@@ -119,6 +119,50 @@ t "alte Key-Kopie ist weg" not grep -q sk-or-alt "$A/auth.json"
 t "andere Logins bleiben" grep -q bleibt "$A/auth.json"
 t "auth.json bleibt privat" test "$(stat -c %a "$A/auth.json")" = 600
 
+# Kostenbuch: Das Gate meldet, lpi sammelt ein, der Agent liest nur.
+L="$(echo "$T"/state/ledger/*)"
+export FAKE_GATE_LOG="$T/gate.log" FAKE_VOLUMES="$T/volumes"
+line() { printf 'lpi-usage {"v":1,"rid":"%s","ts":"2027-01-01T10:00:00Z","via":"openrouter","api":"messages","model":"m","status":200,"maxTokens":900,"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"cost":%s,"promptCost":0.5}\n' "$1" "$2"; }
+{ echo 'gate: bereit auf 127.0.0.1:4180'; line a 1.25; line b 0.5; } > "$FAKE_GATE_LOG"
+rm -f "$L/main.jsonl"; : > "$T/log"
+t "run meldet die Kosten" has "Diese Sitzung: 2 Anfragen, \$1.75" lpi run x
+t "Kostenbuch gefüllt" test "$(grep -c '"rid"' "$L/main.jsonl")" = 2
+t "nur Verbrauchszeilen" not grep -q bereit "$L/main.jsonl"
+t "Kostenbuch bleibt privat" test "$(stat -c %a "$L/main.jsonl")" = 600
+t "Host-Pfad steht nicht im Kostenbuch" grep -qx 'My App' "$L/project"
+t "Agent liest nur" grep -q 'ledger/[^ ]*:/run/lpi/ledger:ro .*-pi \|-pi .*ledger/[^ ]*:/run/lpi/ledger:ro' "$T/log"
+t "Gate-Ausgabe ist lesbar gespeichert" grep -q 'log-driver=k8s-file.*gate\.sh' "$T/log"
+rm -f "$L/main.jsonl"
+touch "$FAKE_LOG.pod.lpi-$(basename "$L")-main" # Rest eines abgestürzten Laufs
+t "Lauf nach Absturz" lpi run x
+t "dessen Kosten gehen nicht verloren" test "$(grep -c '"rid"' "$L/main.jsonl")" = 4
+rm "$FAKE_GATE_LOG"
+
+session() { # Volume-Name
+    mkdir -p "$FAKE_VOLUMES/$1/.pi/agent/sessions/w"
+    printf '%s\n' '{"type":"session","id":"s1"}' \
+        '{"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"Bau den Login"}}' \
+        '{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","model":"m","responseId":"x","timestamp":1798797600000,"content":[],"usage":{"input":1000,"output":10,"cacheRead":0,"cacheWrite":0,"cost":{"input":0.25,"total":0.25}}}}' \
+        > "$FAKE_VOLUMES/$1/.pi/agent/sessions/w/s.jsonl"
+}
+session "lpi-$(basename "$L")-main-home"
+: > "$T/log"
+t "report" has "Gesamt \$2.00 in 3 Anfragen" lpi report
+t "report zeigt die Session" grep -q 'Bau den Login' "$T/has"
+t "report ohne Netz" grep -q -- '--network none .*report\.mjs' "$T/log"
+t "report liest Volumes nur" grep -q 'main-home:/data/sessions/[^ ]*:ro' "$T/log"
+t "report --all von überall" has "Gesamt \$2.00" "$REPO/lpi" -C "$T" report --all
+t "report als JSON" has '"total": 2' lpi report --json
+t "report je Task" has 'Noch keine Kosten' lpi -t leer report
+t "report je Zeitraum" has 'Noch keine Kosten' lpi report --days 0.0001
+t "--days braucht eine Zahl" has "Zahl" lpi report --days x
+
+t "rm sichert die Ursachen" lpi -y rm
+t "Kostenbuch bleibt nach rm" test -s "$L/main.jsonl" -a -s "$L/main.context.jsonl"
+rm -rf "$FAKE_VOLUMES"
+t "report nach rm vollständig" has 'Bau den Login' lpi report
+
 t "Gate" node "$REPO/tests/gate.mjs"
+t "Kostenbericht" node "$REPO/tests/report.mjs"
 [ "$fails" = 0 ] && echo "Alle Tests bestanden."
 exit "$fails"
