@@ -1,8 +1,11 @@
 // Key-Gateway: nimmt Modellanfragen auf 127.0.0.1 an und setzt den echten
 // Key von Arena oder OpenRouter ein. Der Agent sieht nur einen Platzhalter.
+// Nebenbei führt es das Kostenbuch: je Modellanfrage eine Zeile "lpi-usage {…}".
 import http from 'node:http';
 import https from 'node:https';
 import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createMeter } from './usage.mjs';
 
 const key = process.env.ARENA_API_KEY;
 if (!key) {
@@ -27,7 +30,61 @@ const OPENROUTER_PATH = /^\/openrouter(?:\/v1)?\/((?:chat\/completions|messages|
 const DROP = new Set([
   'authorization', 'x-api-key', 'host', 'connection', 'keep-alive',
   'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'upgrade',
+  'accept-encoding', // komprimierte Antworten könnte das Kostenbuch nicht lesen
 ]);
+// Anfragen, die Geld kosten.
+const METERED = /\/(messages|chat\/completions|responses|images|systemone)$/;
+const MAX_BODY = 32 * 1024 * 1024;
+const records = []; // dieser Lauf, für den Bericht im Agenten (GET /lpi/usage)
+
+// Beginnt eine Zeile fürs Kostenbuch. Die Zahlen stammen aus der Antwort des
+// Anbieters, aus der Anfrage nur Modell, Session und Antwortlänge.
+function meterRequest(req, res, path, via) {
+  const started = Date.now();
+  const body = [];
+  let size = 0;
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size <= MAX_BODY) body.push(chunk);
+  });
+  let meter = null;
+  let status = 502;
+  let failure = null;
+  res.on('close', () => {
+    let request = {};
+    try {
+      if (size <= MAX_BODY) request = JSON.parse(Buffer.concat(body)) ?? {};
+    } catch { /* keine JSON-Anfrage */ }
+    const result = meter ? meter.result() : { cost: null };
+    const text = (value) => (typeof value === 'string' ? value.slice(0, 100) : null);
+    const session = req.headers['x-session-id'] ?? req.headers.session_id ?? req.headers['x-session-affinity'];
+    const entry = {
+      v: 1,
+      rid: randomUUID(),
+      ts: new Date(started).toISOString(),
+      ms: Date.now() - started,
+      via,
+      api: METERED.exec(path)[1].replace('chat/completions', 'chat'),
+      ...result,
+      model: text(request.model) ?? text(result.model),
+      session: text(session),
+      status,
+      ...(failure && { error: failure }),
+      ...(!res.writableFinished && { aborted: true }),
+      // Sehr kleine Werte kennzeichnen die Anfragen, die nur den Cache warm halten.
+      maxTokens: request.max_tokens ?? request.max_completion_tokens ?? request.max_output_tokens ?? null,
+    };
+    records.push(entry);
+    if (records.length > 5000) records.shift();
+    process.stdout.write(`lpi-usage ${JSON.stringify(entry)}\n`);
+  });
+  return (code, headers, error) => {
+    status = code;
+    failure = error ?? null;
+    if (headers) meter = createMeter(String(headers['content-type']).includes('event-stream'));
+    return meter;
+  };
+}
 
 function fail(res, status, message) {
   if (res.headersSent) return res.destroy();
@@ -41,6 +98,10 @@ const server = http.createServer((req, res) => {
     url = new URL(req.url, 'http://gate');
   } catch {
     return fail(res, 400, 'Ungültige URL');
+  }
+  if (req.method === 'GET' && url.pathname === '/lpi/usage') {
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    return res.end(records.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
   }
   // Nur die Modell-APIs, nichts anderes auf diesen Hosts.
   const match = OPENROUTER_PATH.exec(url.pathname);
@@ -58,6 +119,9 @@ const server = http.createServer((req, res) => {
   if (req.headers['x-api-key'] && target === arena) headers['x-api-key'] = target.key;
   else headers.authorization = `Bearer ${target.key}`;
 
+  const metered = req.method === 'POST' && METERED.test(path)
+    ? meterRequest(req, res, path, target === arena ? 'arena' : 'openrouter') : null;
+
   const out = client.request({
     protocol: upstream.protocol,
     hostname: upstream.hostname,
@@ -70,6 +134,7 @@ const server = http.createServer((req, res) => {
     // antwortet mit einer HTML-Seite, die Pi sonst roh anzeigen würde.
     if (up.headers['cf-mitigated'] === 'challenge') {
       up.resume();
+      metered?.(403, null, 'cloudflare');
       return fail(res, 403, `Cloudflare vor der ${provider}-API hat diese Anfrage blockiert, vermutlich `
         + 'wegen Code im Verlauf. Mit /tree vor die letzte Ausgabe zurückgehen oder /new starten. '
         + `Ray-ID für den ${provider}-Support: ${up.headers['cf-ray'] || 'unbekannt'}`);
@@ -79,6 +144,8 @@ const server = http.createServer((req, res) => {
     delete responseHeaders['keep-alive'];
     res.writeHead(up.statusCode, responseHeaders);
     up.on('error', () => res.destroy());
+    const meter = metered?.(up.statusCode, up.headers);
+    if (meter) up.on('data', (chunk) => meter.push(chunk));
     up.pipe(res);
   });
   out.on('error', (error) => fail(res, 502, `${provider} nicht erreichbar: ${error.code || 'Fehler'}`));
