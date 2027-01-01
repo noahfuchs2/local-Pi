@@ -93,5 +93,32 @@ t "run mit Port" lpi -p 3000 run x
 t "Port nur auf localhost" grep -q '127.0.0.1:3000:3000' "$T/log"
 t "rm" lpi -y -t zwei rm
 t "rm löscht nur diesen Task" test -e "$W" -a ! -e "$(dirname "$(dirname "$W")")/zwei"
+# OpenRouter: Der Key bleibt auf dem Host und im Gate.
+: > "$T/log"
+t "ohne OpenRouter-Key" lpi run x
+t "Agent wird dann nicht umgeleitet" not grep -q LPI_OPENROUTER "$T/log"
+echo 'OPENROUTER_API_KEY=sk-or-geheim' >> "$T/key"
+: > "$T/log"
+t "mit OpenRouter-Key" lpi run x
+t "Gate bekommt den OpenRouter-Key" grep -q 'e OPENROUTER_API_KEY .*gate\.sh' "$T/log"
+t "Agent bekommt ihn nicht" not grep -q 'e OPENROUTER_API_KEY .*-pi ' "$T/log"
+t "Agent erfährt nur, dass es ihn gibt" grep -q 'e LPI_OPENROUTER=1 ' "$T/log"
+t "OpenRouter-Key steht nie in Podman-Argumenten" not grep -q sk-or-geheim "$T/log"
+
+A="$T/agent"; mkdir -p "$A"
+entry() { env HOME="$T/home" LPI_DIR="$REPO" PI_CODING_AGENT_DIR="$A" "$@" "$REPO/container/entrypoint.sh" bash -c true; }
+echo '{"openrouter":{"type":"api_key","key":"sk-or-alt"},"other":{"type":"api_key","key":"bleibt"}}' > "$A/auth.json"
+chmod 600 "$A/auth.json"
+t "Start ohne Host-Key" entry
+t "lässt den Login in Ruhe" grep -q sk-or-alt "$A/auth.json"
+t "und OpenRouter direkt" test "$(jq '.providers.openrouter' "$A/models.json")" = null
+t "Start mit Host-Key" entry LPI_OPENROUTER=1
+t "OpenRouter läuft über das Gate" test "$(jq -r '.providers.openrouter.baseUrl' "$A/models.json")" = http://127.0.0.1:4180/openrouter
+t "Arena bleibt eingetragen" jq -e '.providers["arena-claude"]' "$A/models.json"
+t "alte Key-Kopie ist weg" not grep -q sk-or-alt "$A/auth.json"
+t "andere Logins bleiben" grep -q bleibt "$A/auth.json"
+t "auth.json bleibt privat" test "$(stat -c %a "$A/auth.json")" = 600
+
+t "Gate" node "$REPO/tests/gate.mjs"
 [ "$fails" = 0 ] && echo "Alle Tests bestanden."
 exit "$fails"

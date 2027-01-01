@@ -8,6 +8,18 @@ mkdir -p "$AGENT_DIR"
 
 # Von lpi verwaltet, bei jedem Start aktualisiert:
 cp "$LPI_DIR/config/models.json" "$LPI_DIR/config/AGENTS.md" "$AGENT_DIR/"
+# Liegt ein OpenRouter-Key beim Gate, läuft Pi darüber. Eine Kopie aus /login wird
+# entfernt, damit der Key nicht im Home des Agenten liegen bleibt.
+if [ "${LPI_OPENROUTER:-0}" = 1 ]; then
+    jq '.providers.openrouter = {baseUrl: "http://127.0.0.1:4180/openrouter", apiKey: "lpi-gate-placeholder"}' \
+        "$LPI_DIR/config/models.json" > "$AGENT_DIR/models.json"
+    auth="$AGENT_DIR/auth.json"
+    if jq -e '.openrouter' "$auth" >/dev/null 2>&1; then
+        (umask 077; jq 'del(.openrouter)' "$auth" > "$auth.new")
+        mv "$auth.new" "$auth"
+        echo "lpi: OpenRouter-Login aus dem Agenten entfernt, den Key setzt jetzt das Gate ein." >&2
+    fi
+fi
 # Gehört danach dem Nutzer, nur beim ersten Start angelegt:
 [ -e "$AGENT_DIR/settings.json" ] || cp "$LPI_DIR/config/settings.json" "$AGENT_DIR/"
 

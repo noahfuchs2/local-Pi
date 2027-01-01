@@ -31,7 +31,7 @@ lpi – Pi autonom und isoliert in rootless Podman
   lpi shell               Shell im Container
   lpi rm                  Arbeitsbereich samt Sessions löschen
 
-  lpi setup               Pakete, Arena-Key, Image, Befehl einrichten
+  lpi setup               Pakete, API-Keys, Image, Befehl einrichten
   lpi build               Image neu bauen
   lpi doctor              Isolation prüfen
   lpi uninstall           Image, Container und Arbeitsbereiche entfernen
@@ -155,9 +155,16 @@ need_podman() {
     podman image exists "$IMAGE" || die "Image $IMAGE fehlt. Zuerst: lpi setup"
 }
 
-read_key() {
+read_key() { # Name in der Key-Datei
     [ -f "$KEY_FILE" ] || return 0
-    sed -n 's/^ARENA_API_KEY=//p' "$KEY_FILE" | tail -n 1 | tr -d '\r'
+    sed -n "s/^$1=//p" "$KEY_FILE" | tail -n 1 | tr -d '\r'
+}
+
+save_key() { # Name, Key
+    mkdir -p "$(dirname -- "$KEY_FILE")"
+    # Fehlt am Ende der Zeilenumbruch, würden zwei Einträge verschmelzen.
+    if [ -s "$KEY_FILE" ] && [ -n "$(tail -c 1 "$KEY_FILE")" ]; then echo >> "$KEY_FILE"; fi
+    (umask 077; printf '%s=%s\n' "$1" "$2" >> "$KEY_FILE")
 }
 
 # Gemeinsame Härtung für alles, was mit Dateien des Agenten arbeitet.
@@ -165,21 +172,24 @@ HARDEN=(--rm --user 1000:1000 --cap-drop=ALL --security-opt=no-new-privileges --
 USERNS="keep-id:uid=1000,gid=1000"
 
 running() { podman container exists "$1-pi"; }
+OPENROUTER_FLAG=() # von start_pod gesetzt: sagt dem Agenten, dass das Gate OpenRouter kann
 
 stop_pod() { podman pod rm -f -t 3 "$1" >/dev/null 2>&1 || true; }
 
 start_pod() { # Pod-Name, Key
-    local pod="$1" key="$2" port args=()
+    local pod="$1" key="$2" orkey port args=()
+    orkey="$(read_key OPENROUTER_API_KEY)"
+    [ -z "$orkey" ] || OPENROUTER_FLAG=(-e LPI_OPENROUTER=1)
     stop_pod "$pod"
     for port in "${PORTS[@]}"; do args+=(-p "127.0.0.1:$port:$port"); done
     podman pod create --name "$pod" --share net --userns "$USERNS" "${args[@]}" >/dev/null
     trap 'stop_pod "'"$pod"'"' EXIT
     # Das Gate setzt die Firewall, gibt danach alle Rechte ab und kennt als
-    # einziger Container den Key.
-    ARENA_API_KEY="$key" podman run -d --pod "$pod" --name "$pod-gate" \
+    # einziger Container die Keys.
+    ARENA_API_KEY="$key" OPENROUTER_API_KEY="$orkey" podman run -d --pod "$pod" --name "$pod-gate" \
         --user 0:0 --cap-drop=ALL --cap-add=NET_ADMIN,SETUID,SETGID \
         --security-opt=no-new-privileges --read-only --memory 256m --pids-limit 64 \
-        -e ARENA_API_KEY --entrypoint /opt/lpi/gate.sh "$IMAGE" >/dev/null
+        -e ARENA_API_KEY -e OPENROUTER_API_KEY --entrypoint /opt/lpi/gate.sh "$IMAGE" >/dev/null
     local _
     for _ in $(seq 50); do
         if podman exec "$pod-gate" test -f /tmp/gate-ready 2>/dev/null; then return 0; fi
@@ -204,7 +214,7 @@ agent() { # Pod-Name, Arbeitsordner, Volume, Podman-Extras… -- Modus, Argument
         -e "TERM=${TERM:-xterm-256color}" -e "COLORTERM=${COLORTERM:-}"
         -e "GIT_AUTHOR_NAME=Pi Agent" -e "GIT_AUTHOR_EMAIL=pi@lpi.invalid"
         -e "GIT_COMMITTER_NAME=Pi Agent" -e "GIT_COMMITTER_EMAIL=pi@lpi.invalid"
-        "${extra[@]}" "$IMAGE" "$@")
+        "${OPENROUTER_FLAG[@]}" "${extra[@]}" "$IMAGE" "$@")
     if [ "${LPI_TIMEOUT:-0}" != 0 ]; then
         cmd=(timeout --foreground "$LPI_TIMEOUT" "${cmd[@]}")
     fi
@@ -232,7 +242,7 @@ cmd_start() { # pi | run | bash
     if running "$POD"; then
         die "Task '$TASK' läuft schon. Paralleler Agent: lpi -t anderer-name"
     fi
-    key="$(read_key)"
+    key="$(read_key ARENA_API_KEY)"
     [ -n "$key" ] || die "Kein Arena-Key. Zuerst: lpi setup"
     create_workspace
     case "$mode" in
@@ -370,7 +380,7 @@ cmd_build() {
 
 cmd_setup() {
     [ "$(id -u)" != 0 ] || die "Bitte ohne sudo starten."
-    local pkg missing=() key code
+    local pkg missing=() key orkey code
     if command -v dpkg >/dev/null; then
         for pkg in podman uidmap passt catatonit fuse-overlayfs git curl; do
             dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
@@ -383,18 +393,29 @@ cmd_setup() {
     fi
     command -v podman >/dev/null || die "Bitte podman installieren."
 
-    key="$(read_key)"
+    key="$(read_key ARENA_API_KEY)"
     if [ -z "$key" ]; then
         read -r -s -p "Arena-API-Key (Eingabe unsichtbar): " key
         echo
         [ -n "$key" ] || die "Kein Key angegeben."
-        (umask 077; mkdir -p "$(dirname -- "$KEY_FILE")"; printf 'ARENA_API_KEY=%s\n' "$key" > "$KEY_FILE")
+        save_key ARENA_API_KEY "$key"
+    fi
+    orkey="$(read_key OPENROUTER_API_KEY)"
+    if [ -z "$orkey" ]; then
+        read -r -s -p "OpenRouter-API-Key (optional, Enter überspringt): " orkey || true
+        echo
+        [ -z "$orkey" ] || save_key OPENROUTER_API_KEY "$orkey"
     fi
     chmod 600 "$KEY_FILE"
     # Header über stdin, damit der Key nicht in der Prozessliste steht.
     code="$(printf 'Authorization: Bearer %s\n' "$key" | curl -s -m 20 -o /dev/null \
         -w '%{http_code}' -H @- https://api.arena.ai/v1/models || true)"
     [ "$code" = 200 ] || note "Warnung: Arena-API antwortet mit $code. Key prüfen: $KEY_FILE"
+    if [ -n "$orkey" ]; then
+        code="$(printf 'Authorization: Bearer %s\n' "$orkey" | curl -s -m 20 -o /dev/null \
+            -w '%{http_code}' -H @- https://openrouter.ai/api/v1/key || true)"
+        [ "$code" = 200 ] || note "Warnung: OpenRouter antwortet mit $code. Key prüfen: $KEY_FILE"
+    fi
 
     cmd_build
     mkdir -p "$HOME/.local/bin"
@@ -412,7 +433,7 @@ cmd_setup() {
 cmd_doctor() {
     need_podman
     local pod="lpi-doctor-$$" tmp key gw port targets=() rc=0 listener=""
-    key="$(read_key)"
+    key="$(read_key ARENA_API_KEY)"
     if [ "$SKIP_API" = 1 ]; then key="dummy"; fi
     [ -n "$key" ] || die "Kein Arena-Key. Zuerst: lpi setup"
     tmp="$(mktemp -d "$HOME/.lpi-doctor.XXXXXX")"
@@ -454,7 +475,7 @@ cmd_uninstall() {
     podman image rm -f "$IMAGE" >/dev/null 2>&1 || true
     rm -rf -- "$STATE"
     if [ -L "$HOME/.local/bin/lpi" ]; then rm -f "$HOME/.local/bin/lpi"; fi
-    note "Entfernt. Der Arena-Key liegt noch hier: $KEY_FILE"
+    note "Entfernt. Die API-Keys liegen noch hier: $KEY_FILE"
 }
 
 parse_args "$@"

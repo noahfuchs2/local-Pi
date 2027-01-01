@@ -30,6 +30,7 @@ check "Host-Datei ist unsichtbar" not test -e "${LPI_SENTINEL:?}"
 check "keine Podman-/Docker-Sockets" no_sockets
 echo "Geheimnisse"
 check "Arena-Key nicht in der Umgebung" test -z "${ARENA_API_KEY:-}"
+check "OpenRouter-Key nicht in der Umgebung" test -z "${OPENROUTER_API_KEY:-}"
 check "Gate-Prozess ist unsichtbar" gate_hidden
 echo "Netz"
 check "Internet erreichbar (npm)" http_is https://registry.npmjs.org/-/ping 200
@@ -39,10 +40,13 @@ for target in ${LPI_BLOCKED_TARGETS:-}; do
 done
 [ -n "${LPI_BLOCKED_TARGETS:-}" ] || echo "  --    Heimnetz: kein Ziel gefunden, das vom Host aus erreichbar ist"
 echo "Modelle"
-check "Gate lässt nur /v1/ durch" http_is http://127.0.0.1:4180/admin 403
+check "Gate lässt nur die Modell-APIs durch" http_is http://127.0.0.1:4180/admin 403
 if [ "${LPI_SKIP_API:-0}" = 1 ]; then
     echo "  --    Arena-API übersprungen"
 else
     check "Arena-API über das Gate" http_is http://127.0.0.1:4180/v1/models 200
+    # /key verlangt einen gültigen Key, /models wäre auch ohne erreichbar.
+    [ "${LPI_OPENROUTER:-0}" != 1 ] \
+        || check "OpenRouter-API über das Gate" http_is http://127.0.0.1:4180/openrouter/key 200
 fi
 exit "$fail"
