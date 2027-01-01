@@ -112,20 +112,41 @@ try {
   assert.match(text, /claude-opus +1 +\$0\.03 +\$0\.0335 /);
   assert.match(text, /Cache warm halten +<\$0\.01 /);
   assert.doesNotMatch(text, /\$-/);
+  assert.match(text, /\n  Neu geschrieben: Pause +\$0\.03 /);
+  assert.match(text, /\n  Cache schreiben: neuer Inhalt +<\$0\.01 /);
+  assert.match(text, /- Wo es lief, hat Warmhalten netto \$0\.03 gespart\.\n/);
+  assert.match(text, /- In Pausen bis 30 Min\. ohne Warmhalten wären netto weitere \$0\.02 zu sparen gewesen\.\n/);
   console.log('ok   Kopfzeile und Beträge einheitlich');
 
   const list = run('--data', data, '--requests');
   const lines = list.trimEnd().split('\n');
   assert.equal(lines.length, 1 + 8, 'Kopf und eine Zeile je Anfrage, auch fehlgeschlagene');
-  assert.match(lines[1], /^2027-01-01 10:00:00 +Agent +claude-sonnet +0 +10k +0 +100 +\$0\.0520 +gemeldet +\S*Hallo/);
-  assert.match(list, /Fehler: cloudflare/);
-  assert.ok(Math.max(...lines.map((l) => l.length)) < 160, 'passt in ein breites Terminal');
+  assert.match(lines[0], /Kosten +Quelle +Session$/);
+  assert.match(lines[1], /^01-01 10:00 +Agent +claude-sonnet +0 +10k +0 +100 +\$0\.0520 +gemeldet +\S*Hallo/);
+  assert.match(list, /Fehler .*- +cloudflare/);
   assert.doesNotMatch(list, /[\u001b\u202e]/);
   const raw = run('--data', data, '--requests', '--json').trimEnd().split('\n').map((l) => JSON.parse(l));
   assert.equal(raw.length, 8);
   near(raw.reduce((n, x) => n + x.total, 0), r.total, 'Anfragen ergeben die Summe');
   assert.ok(raw.some((x) => x.items?.length), 'JSON behält alle Einzelheiten');
   console.log('ok   Anfragen einzeln als Tabelle und als JSON');
+
+  // Auch mit langen Namen höchstens 120 Zeichen je Zeile.
+  const long = 'anthropic/claude-sonnet-5.6-thinking';
+  put('breit/ledger/p-2/main.jsonl', jsonl([
+    gate('a', 'msg_lang', 0, usage(999900, 999900, 999900, 999900), { model: long, session: 'lang', cost: 123.45 }),
+    { ...ledger.at(-1), rid: 'b', model: long, session: 'lang', error: 'ERR_STREAM_PREMATURE_CLOSE' },
+  ]));
+  put('breit/sessions/p-2/main/.pi/agent/sessions/w/s.jsonl', jsonl([
+    { type: 'session', id: 'lang' },
+    { type: 'message', id: 'u', message: { role: 'user', content: 'Wort '.repeat(40) } },
+    { type: 'compaction', id: 'k', parentId: 'u', timestamp: iso(20), usage: usage(0, 900000, 100) },
+  ]));
+  const wide = run('--data', join(data, 'breit'), '--requests').trimEnd().split('\n');
+  assert.equal(wide.length, 1 + 3);
+  assert.match(wide.join('\n'), / claude-sonnet-5\.6 .*Wort/);
+  assert.ok(Math.max(...wide.map((l) => l.length)) <= 120, `zu breit: ${Math.max(...wide.map((l) => l.length))}`);
+  console.log('ok   Tabelle der Anfragen bleibt schmal');
 
   // lpi rm: Ursachen sichern, Volume löschen, der Bericht bleibt gleich.
   put('ledger/p-1/main.context.jsonl', run('--context', join(data, 'sessions/p-1/main')));

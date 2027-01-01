@@ -14,11 +14,11 @@ const PARTS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const CAUSES = {
   new: 'neuer Inhalt',
   start: 'Sessionstart',
-  pause: 'neu geschrieben: Pause, Cache abgelaufen',
-  model: 'neu geschrieben: Modellwechsel',
-  compact: 'neu geschrieben: nach Zusammenfassung',
-  level: 'neu geschrieben: Thinking-Stufe gewechselt',
-  unknown: 'neu geschrieben: Ursache unbekannt',
+  pause: 'Pause',
+  model: 'Modellwechsel',
+  compact: 'Zusammenfassung',
+  level: 'Thinking-Stufe',
+  unknown: 'Ursache unbekannt',
 };
 
 // Alles aus Sessions stammt vom Agenten und darf das Terminal nicht steuern.
@@ -333,7 +333,9 @@ function analyze(all, now = Date.now(), since = 0) {
   const thinking = sum(agent, (r) => (r.usage.output ? (r.parts.output * r.usage.reasoning) / r.usage.output : 0));
   const ofKind = (kind) => sum(billed.filter((r) => r.kind === kind), (r) => r.total);
   const costTypes = [
-    ...[...causes].map(([name, c]) => ({ name: `Cache schreiben, ${CAUSES[name]}`, usd: c.usd })),
+    ...[...causes].map(([name, c]) => ({
+      name: `${name === 'new' || name === 'start' ? 'Cache schreiben' : 'Neu geschrieben'}: ${CAUSES[name]}`, usd: c.usd,
+    })),
     { name: 'Cache lesen', usd: sum(agent, (r) => r.parts.cacheRead) },
     { name: 'Ausgabe: Nachdenken', usd: thinking },
     { name: 'Ausgabe: Antworten und Werkzeugaufrufe', usd: sum(agent, (r) => r.parts.output) - thinking },
@@ -399,10 +401,13 @@ function findings(r, causes) {
   const notable = (value) => value > Math.max(0.05, r.total * 0.05);
   const pause = causes.get('pause').usd;
   if (notable(pause)) out.push(`${usd(pause)} (${percent(pause / r.total)}) gingen in Caches, die während Pausen abliefen.`);
-  if (r.warming.missed > 0.01) out.push(`Warmhalten hätte bei Pausen bis 30 Min. netto etwa ${usd(r.warming.missed)} gespart.`);
   if (r.warming.requests) {
-    out.push(r.warming.net >= 0 ? `Warmhalten hat sich gelohnt: netto ${usd(r.warming.net)} gespart.`
-      : `Warmhalten hat bisher ${usd(-r.warming.net)} mehr gekostet als gespart.`);
+    out.push(r.warming.net >= 0 ? `Wo es lief, hat Warmhalten netto ${usd(r.warming.net)} gespart.`
+      : `Wo es lief, hat Warmhalten bisher ${usd(-r.warming.net)} mehr gekostet als gespart.`);
+  }
+  if (r.warming.missed > 0.01) {
+    out.push(`In Pausen bis 30 Min. ohne Warmhalten wären netto ${r.warming.requests ? 'weitere ' : 'etwa '}`
+      + `${usd(r.warming.missed)} zu sparen gewesen.`);
   }
   const model = causes.get('model').usd;
   if (notable(model)) out.push(`${usd(model)} durch Modellwechsel mitten in Sessions. Das Modell zusammen mit /new wechseln.`);
@@ -427,7 +432,7 @@ function table(title, head, rows) {
   return `\n${title}\n${align([head, ...rows]).map((line) => `  ${line}`).join('\n')}\n`;
 }
 
-const KINDS = { agent: 'Agent', warm: 'Warmhalten', summary: 'Zusammenfassen', other: 'Ohne Session' };
+const KINDS = { agent: 'Agent', warm: 'Warmhalten', summary: 'Compact', other: 'Ohne Session' };
 const SOURCES = { gate: 'gemeldet', pi: 'berechnet', estimate: 'geschätzt' };
 
 function renderRequests(records) {
@@ -435,15 +440,17 @@ function renderRequests(records) {
   const many = new Set(records.map((r) => `${r.project}/${r.task}`)).size > 1;
   const rows = records.map((r) => {
     const failed = r.kind === 'error';
+    // Höchstens 120 Zeichen je Zeile, bei mehreren Projekten kommt deren Name dazu.
     return [
-      new Date(r.ts).toISOString().slice(0, 19).replace('T', ' '),
-      failed ? `Fehler: ${r.error || '?'}` : KINDS[r.kind] ?? clean(r.kind, 20), (r.model || '?').slice(0, 30),
+      new Date(r.ts).toISOString().slice(5, 16).replace('T', ' '),
+      failed ? 'Fehler' : KINDS[r.kind] ?? clean(r.kind, 12),
+      (r.model || '?').split('/').pop().slice(0, 17),
       ...['input', 'cacheWrite', 'cacheRead', 'output'].map((p) => kilo(r.usage[p])),
-      failed ? '-' : usd(r.total, 4), failed ? '-' : SOURCES[r.source],
-      `${many ? `${r.project}/${r.task}  ` : ''}${(r.title ?? '').slice(0, 30)}`,
+      failed ? '-' : usd(r.total, 4), failed ? clean(r.error || '?', 10) : SOURCES[r.source],
+      `${many ? `${r.project}/${r.task}  ` : ''}${(r.title ?? '').slice(0, 16).trimEnd()}`,
     ];
   });
-  const head = ['Zeit (UTC)', 'Art', 'Modell', 'Eingabe', 'Cache neu', 'gelesen', 'Ausgabe', 'Kosten', 'Betrag', 'Session'];
+  const head = ['Zeit (UTC)', 'Art', 'Modell', 'Eingabe', 'neu', 'gelesen', 'Ausgabe', 'Kosten', 'Quelle', 'Session'];
   return `${align([head, ...rows], [0, 1, 2, 8, 9]).join('\n')}\n`;
 }
 
@@ -466,7 +473,7 @@ function render(r) {
   out += table('Teuerste Sessions', ['Beginn und erste Nachricht', 'Anfragen', 'Kosten', 'max. Kontext'],
     r.sessions.slice(0, 8).map((s) => [`${s.start.slice(5, 16).replace('T', ' ')}  ${s.title.slice(0, 45)}`, s.requests, usd(s.usd), kilo(s.maxContext)]));
   out += table('Verlorener Cache (neu geschrieben)', ['Ursache', 'Mal', 'Tokens', 'Kosten'],
-    r.cacheLosses.filter((c) => c.name !== 'Sessionstart').map((c) => [c.name.replace('neu geschrieben: ', ''), c.count, kilo(c.tokens), usd(c.usd)]));
+    r.cacheLosses.filter((c) => c.name !== CAUSES.start).map((c) => [c.name, c.count, kilo(c.tokens), usd(c.usd)]));
   const w = r.warming;
   out += '\nCache warm halten\n'
     + (w.requests
