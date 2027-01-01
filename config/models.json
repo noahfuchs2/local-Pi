@@ -16,7 +16,8 @@
           "maxTokens": 128000,
           "cost": { "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5 },
           "thinkingLevelMap": { "off": null, "xhigh": "xhigh", "max": "max" },
-          "compat": { "forceAdaptiveThinking": true, "supportsTemperature": false }
+          "compat": { "forceAdaptiveThinking": true, "supportsTemperature": false },
+          "promptCache": { "short": 300, "long": 3600 }
         }
       ]
     },
@@ -42,6 +43,18 @@
           "thinkingLevelMap": { "off": null, "minimal": null, "xhigh": "xhigh", "max": "max" }
         }
       ]
+    },
+    "openrouter": {
+      "modelOverrides": {
+        "anthropic/claude-fable-5.2": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-opus-5": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-opus-5.5": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-opus-5.6": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-sonnet-5": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-sonnet-5.5": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-sonnet-5.6": { "promptCache": { "short": 300, "long": 3600 } },
+        "anthropic/claude-haiku-5.5": { "promptCache": { "short": 300, "long": 3600 } }
+      }
     }
   }
 }

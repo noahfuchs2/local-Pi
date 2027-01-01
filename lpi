@@ -49,7 +49,8 @@ Optionen:
   --                      Alles danach geht direkt an Pi
 
 Umgebung: LPI_MEMORY (MiB, Standard: halber RAM, min. 2048), LPI_PIDS (1024),
-          LPI_TIMEOUT (Sekunden, 0 = keins), LPI_BROWSER (1, für lpi build)
+          LPI_TIMEOUT (Sekunden, 0 = keins), LPI_BROWSER (1, für lpi build),
+          LPI_WARM_CHANCE (0.4, Cache in Pausen warm halten; 0 = aus)
 EOF
 }
 
@@ -284,7 +285,8 @@ cmd_start() { # pi | run | bash
     esac
     start_pod "$POD" "$key"
     local rc=0 cost
-    tty+=(-v "$STATE/ledger/$ID:/run/lpi/ledger:ro" -e "LPI_TASK=$TASK")
+    tty+=(-v "$STATE/ledger/$ID:/run/lpi/ledger:ro" -e "LPI_TASK=$TASK"
+        -e "LPI_WARM_CHANCE=${LPI_WARM_CHANCE:-}")
     if [ "$mode" = run ]; then
         agent "$POD" "$WS/work" "$VOLUME" "${tty[@]}" -- run "${PI_ARGS[@]}" -- "${WORDS[*]}" || rc=$?
     else

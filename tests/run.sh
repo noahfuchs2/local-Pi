@@ -111,10 +111,12 @@ echo '{"openrouter":{"type":"api_key","key":"sk-or-alt"},"other":{"type":"api_ke
 chmod 600 "$A/auth.json"
 t "Start ohne Host-Key" entry
 t "lässt den Login in Ruhe" grep -q sk-or-alt "$A/auth.json"
-t "und OpenRouter direkt" test "$(jq '.providers.openrouter' "$A/models.json")" = null
+t "und OpenRouter direkt" test "$(jq '.providers.openrouter.baseUrl' "$A/models.json")" = null
+t "Warmhalten ist eingerichtet" test -f "$A/extensions/lpi-cache.ts"
 t "Start mit Host-Key" entry LPI_OPENROUTER=1
 t "OpenRouter läuft über das Gate" test "$(jq -r '.providers.openrouter.baseUrl' "$A/models.json")" = http://127.0.0.1:4180/openrouter
 t "Arena bleibt eingetragen" jq -e '.providers["arena-claude"]' "$A/models.json"
+t "Cache-Lebensdauer bleibt trotz Umleitung" test "$(jq '.providers.openrouter.modelOverrides["anthropic/claude-sonnet-5.6"].promptCache.short' "$A/models.json")" = 300
 t "alte Key-Kopie ist weg" not grep -q sk-or-alt "$A/auth.json"
 t "andere Logins bleiben" grep -q bleibt "$A/auth.json"
 t "auth.json bleibt privat" test "$(stat -c %a "$A/auth.json")" = 600
