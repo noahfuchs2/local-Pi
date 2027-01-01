@@ -105,6 +105,7 @@ export function sessionFacts(entries) {
     lastModel = model;
     const between = [];
     const warms = [];
+    let fixed = 0; // Zeichen von System-Prompt und Werkzeugbeschreibungen
     let previous = null;
     let compacted = false;
     for (const a of ancestors(e)) {
@@ -112,6 +113,10 @@ export function sessionFacts(entries) {
       if (a.type === 'compaction') compacted = true;
       if (a.type === 'usage' && a.kind === 'cache_warm') warms.push(clean(a.id, 40));
       if (a.message?.role === 'toolResult' || a.message?.role === 'user') between.push(a.message);
+      if (a.message?.role === 'system') {
+        const { content, sections, toolsAdded } = a.message;
+        fixed += JSON.stringify([content, sections, toolsAdded]).length;
+      }
     }
     const before = previous && tokensOf(previous.message.usage);
     const prev = previous && {
@@ -140,6 +145,8 @@ export function sessionFacts(entries) {
       });
     }
     if (!prev) {
+      // Bei der ersten Anfrage ist die ganze Eingabe neu: nach Länge aufteilen.
+      if (fixed) for (const item of items) item.tokens = (promptOf(u) * item.chars) / (chars + fixed);
       items.push({ tool: 'Grundlast', what: 'System-Prompt und Werkzeugbeschreibungen',
         tokens: Math.max(0, promptOf(u) - sum(items, (i) => i.tokens)) });
     }

@@ -25,6 +25,7 @@ const answer = (id, at, u, model = 'sonnet', content = []) => add({
   message: { role: 'assistant', model, responseId: `msg_${id}`, timestamp: T0 + at * 1000, thinkingLevel: 'high', usage: u, content },
 });
 
+add({ type: 'message', id: 's0', message: { role: 'system', content: '', sections: { a: 'y'.repeat(300) } } });
 user('u1', '\u001b[31mHallo\u202e');
 answer('a1', 0, usage(0, 10000, 100), 'sonnet', [{ type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'cat gross.txt' } }]);
 add({ type: 'message', id: 't1', message: { role: 'toolResult', toolCallId: 'c1', toolName: 'bash', content: 'x'.repeat(8000) } });
@@ -94,6 +95,9 @@ try {
   assert.deepEqual([big.tokens, big.reads], [1900, 3]);
   near(big.usd, 1900 * (2.5e-6 + 1e-7 + 2.5e-6 + 2.5e-6), 'Folgekosten');
   assert.ok(r.tools.some((t) => t.name === 'Modell: bash'));
+  // Erste Anfrage: 10000 Tokens nach Länge auf System-Prompt und Nachricht verteilt.
+  const base = r.tools.find((t) => t.name === 'Grundlast');
+  assert.ok(base.tokens > 9000 && base.tokens < 10000, `Grundlast ${base.tokens}`);
   assert.deepEqual(r.errors, [{ name: 'cloudflare', count: 1 }]);
   console.log('ok   große Inhalte samt Folgekosten');
 
