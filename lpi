@@ -45,7 +45,7 @@ Optionen:
   -p, --port PORT         Port auf 127.0.0.1 freigeben (mehrfach möglich)
   -y, --yes               Rückfragen von lpi bejahen
   --all, --days N         Nur report: alle Projekte, nur die letzten N Tage
-  --json, --requests      Nur report: zum Weiterverarbeiten, auch je Anfrage
+  --requests, --json      Nur report: je Anfrage eine Zeile, zum Weiterverarbeiten
   --                      Alles danach geht direkt an Pi
 
 Umgebung: LPI_MEMORY (MiB, Standard: halber RAM, min. 2048), LPI_PIDS (1024),

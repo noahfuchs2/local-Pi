@@ -61,7 +61,7 @@ das Warmhalten bringt.
 | `--days 7` | nur die letzten 7 Tage |
 | `-t NAME` | nur ein Task |
 | `--json` | die Zusammenfassung zum Weiterverarbeiten |
-| `--requests` | jede Anfrage einzeln, eine JSON-Zeile je Anfrage |
+| `--requests` | jede Anfrage einzeln als Tabelle, mit `--json` eine JSON-Zeile je Anfrage |
 
 Den Agenten kannst du fragen: „Werte die Kosten aus und schlag vor, was ich ändern
 soll.“ Er sieht dabei nur das aktuelle Projekt.

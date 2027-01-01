@@ -1,7 +1,7 @@
 // Kostenbericht für lpi. Verbindet das Kostenbuch des Gates (was hat es gekostet,
 // vom Anbieter gemeldet) mit den Pi-Sessions (warum).
 //
-//   report.mjs [--days N] [--task NAME] [--json | --requests]   im Agenten
+//   report.mjs [--days N] [--task NAME] [--requests] [--json]   im Agenten
 //   report.mjs --data DIR […]                     auf dem Host: DIR/ledger, DIR/live, DIR/sessions/ID/TASK
 //   report.mjs --context HOME                     Ursachen sichern, bevor lpi rm die Sessions löscht
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
@@ -383,7 +383,13 @@ function analyze(all, now = Date.now(), since = 0) {
   return result;
 }
 
-const usd = (value) => `$${value.toFixed(Math.abs(value) < 0.01 && value ? 4 : 2)}`;
+// Feste Nachkommastellen, damit Beträge in einer Spalte vergleichbar sind.
+function usd(value, digits = 2) {
+  const least = 10 ** -digits;
+  const sign = value < 0 ? '-' : '';
+  if (value && Math.abs(value) < least) return `${sign ? '>' : '<'}${sign}$${least.toFixed(digits)}`;
+  return `${sign}$${Math.abs(value).toFixed(digits)}`;
+}
 const percent = (value) => `${Math.round(value * 100)} %`;
 const kilo = (value) => (value >= 1000 ? `${Math.round(value / 100) / 10}k` : String(Math.round(value)));
 
@@ -410,21 +416,48 @@ function findings(r, causes) {
 }
 
 // --- Ausgabe ---------------------------------------------------------------------
+function align(cells, left = [0]) { // left: linksbündige Spalten
+  const width = cells[0].map((_, i) => cells.reduce((max, row) => Math.max(max, String(row[i]).length), 0));
+  return cells.map((row) => row.map((cell, i) => (left.includes(i)
+    ? String(cell).padEnd(width[i]) : String(cell).padStart(width[i]))).join('  ').trimEnd());
+}
+
 function table(title, head, rows) {
   if (!rows.length) return '';
-  const cells = [head, ...rows];
-  const width = head.map((_, i) => Math.max(...cells.map((row) => String(row[i]).length)));
-  const line = (row) => `  ${row.map((cell, i) => (i ? String(cell).padStart(width[i]) : String(cell).padEnd(width[i]))).join('  ')}`.trimEnd();
-  return `\n${title}\n${cells.map(line).join('\n')}\n`;
+  return `\n${title}\n${align([head, ...rows]).map((line) => `  ${line}`).join('\n')}\n`;
+}
+
+const KINDS = { agent: 'Agent', warm: 'Warmhalten', summary: 'Zusammenfassen', other: 'Ohne Session' };
+const SOURCES = { gate: 'gemeldet', pi: 'berechnet', estimate: 'geschätzt' };
+
+function renderRequests(records) {
+  if (!records.length) return 'Noch keine Kosten erfasst.\n';
+  const many = new Set(records.map((r) => `${r.project}/${r.task}`)).size > 1;
+  const rows = records.map((r) => {
+    const failed = r.kind === 'error';
+    return [
+      new Date(r.ts).toISOString().slice(0, 19).replace('T', ' '),
+      failed ? `Fehler: ${r.error || '?'}` : KINDS[r.kind] ?? clean(r.kind, 20), (r.model || '?').slice(0, 30),
+      ...['input', 'cacheWrite', 'cacheRead', 'output'].map((p) => kilo(r.usage[p])),
+      failed ? '-' : usd(r.total, 4), failed ? '-' : SOURCES[r.source],
+      `${many ? `${r.project}/${r.task}  ` : ''}${(r.title ?? '').slice(0, 30)}`,
+    ];
+  });
+  const head = ['Zeit (UTC)', 'Art', 'Modell', 'Eingabe', 'Cache neu', 'gelesen', 'Ausgabe', 'Kosten', 'Betrag', 'Session'];
+  return `${align([head, ...rows], [0, 1, 2, 8, 9]).join('\n')}\n`;
 }
 
 function render(r) {
   if (!r.requests) return 'Noch keine Kosten erfasst.\n';
   const share = (value) => percent(value / (r.total || 1));
-  const rows = (list) => list.map((g) => [g.name, g.requests, usd(g.usd), usd(g.usd / g.requests), percent(g.cacheHit), kilo(g.outputTokens)]);
+  const rows = (list) => list.map((g) => [g.name, g.requests, usd(g.usd), usd(g.usd / g.requests, 4), percent(g.cacheHit), kilo(g.outputTokens)]);
   const head = (name) => [name, 'Anfragen', 'Kosten', 'je Anfr.', 'Cache', 'Ausgabe'];
+  // Erst 100 % nennen, wenn es wirklich alles ist.
+  const origin = r.measured >= 1 ? 'Alles vom Anbieter gemeldet.'
+    : r.measured ? `${Math.floor(r.measured * 100)} % vom Anbieter gemeldet, Rest von Pi berechnet oder geschätzt.`
+      : 'Von Pi berechnet oder geschätzt.';
   let out = `lpi report  ${r.from.slice(0, 10)} bis ${r.to.slice(0, 10)}\n`
-    + `Gesamt ${usd(r.total)} in ${r.requests} Anfragen. ${percent(r.measured)} vom Anbieter gemeldet, Rest von Pi berechnet oder geschätzt.\n`;
+    + `Gesamt ${usd(r.total)} in ${r.requests} Anfragen. ${origin}\n`;
   out += table('Wofür', ['Posten', 'Kosten', 'Anteil'], r.costTypes.map((c) => [c.name, usd(c.usd), share(c.usd)]));
   out += table('Modelle', head('Modell'), rows(r.models));
   if (r.tasks.length > 1) out += table('Projekte und Tasks', head('Projekt/Task'), rows(r.tasks));
@@ -518,7 +551,9 @@ async function main(args) {
   const records = (await load(value('--data'))).filter((r) => !task || r.task === task);
   const since = days > 0 ? Date.now() - days * 86_400_000 : 0;
   if (args.includes('--requests')) {
-    for (const r of records.filter((x) => x.ts >= since)) console.log(JSON.stringify(r));
+    const list = records.filter((r) => r.ts >= since);
+    process.stdout.write(args.includes('--json')
+      ? list.map((r) => `${JSON.stringify(r)}\n`).join('') : renderRequests(list));
     return;
   }
   const report = analyze(records, Date.now(), since);

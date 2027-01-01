@@ -106,6 +106,27 @@ try {
   assert.match(text, /Projekt\/main|\[31mHallo/);
   console.log('ok   Steuerzeichen aus Sessions erreichen das Terminal nicht');
 
+  assert.match(text, /in 7 Anfragen\. Alles vom Anbieter gemeldet\.\n/);
+  assert.match(text, /netto \$0\.03\n/);
+  // Je Tabellenspalte gleich viele Nachkommastellen: Beträge zwei, je Anfrage vier.
+  assert.match(text, /claude-opus +1 +\$0\.03 +\$0\.0335 /);
+  assert.match(text, /Cache warm halten +<\$0\.01 /);
+  assert.doesNotMatch(text, /\$-/);
+  console.log('ok   Kopfzeile und Beträge einheitlich');
+
+  const list = run('--data', data, '--requests');
+  const lines = list.trimEnd().split('\n');
+  assert.equal(lines.length, 1 + 8, 'Kopf und eine Zeile je Anfrage, auch fehlgeschlagene');
+  assert.match(lines[1], /^2027-01-01 10:00:00 +Agent +claude-sonnet +0 +10k +0 +100 +\$0\.0520 +gemeldet +\S*Hallo/);
+  assert.match(list, /Fehler: cloudflare/);
+  assert.ok(Math.max(...lines.map((l) => l.length)) < 160, 'passt in ein breites Terminal');
+  assert.doesNotMatch(list, /[\u001b\u202e]/);
+  const raw = run('--data', data, '--requests', '--json').trimEnd().split('\n').map((l) => JSON.parse(l));
+  assert.equal(raw.length, 8);
+  near(raw.reduce((n, x) => n + x.total, 0), r.total, 'Anfragen ergeben die Summe');
+  assert.ok(raw.some((x) => x.items?.length), 'JSON behält alle Einzelheiten');
+  console.log('ok   Anfragen einzeln als Tabelle und als JSON');
+
   // lpi rm: Ursachen sichern, Volume löschen, der Bericht bleibt gleich.
   put('ledger/p-1/main.context.jsonl', run('--context', join(data, 'sessions/p-1/main')));
   assert.deepEqual(report(), r, 'Sicherung doppelt sich nicht mit der lebenden Session');
@@ -118,6 +139,11 @@ try {
   const old = report();
   near(old.total, 0.026 + 0.007 + 0.00121 + 0.0027 + 0.03225 + 0.0335, 'nur Sessions');
   assert.equal(old.measured, 0);
+  assert.match(run('--data', data), /Anfragen\. Von Pi berechnet oder geschätzt\.\n/);
+  // Fast alles gemeldet ist nicht alles: nicht auf 100 % aufrunden.
+  put('ledger/p-1/main.jsonl', jsonl([gate('9', 'msg_neu', 1950, usage(0, 0, 10), { cost: 99 })]));
+  assert.match(run('--data', data), /Anfragen\. 99 % vom Anbieter gemeldet, Rest von Pi berechnet oder geschätzt\.\n/);
+  rmSync(join(data, 'ledger/p-1/main.jsonl'));
   console.log('ok   auch ohne Kostenbuch auswertbar');
 
   // Im Agenten: früheres aus dem Kostenbuch, der laufende Stand direkt vom Gate.
