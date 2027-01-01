@@ -31,6 +31,7 @@ lpi apply                            # in den aktuellen Branch übernehmen
 | Dessen Änderungen übernehmen | `lpi -t login apply` |
 | Dev-Server im Browser öffnen | `lpi -p 3000`, dann <http://localhost:3000> |
 | Eigene neue Commits weitergeben | `lpi sync` |
+| Kosten auswerten | `lpi report` |
 | Log mitgeben | `cat fehler.log \| lpi run "Finde die Ursache"` |
 | Optionen direkt an Pi | `lpi -- --thinking max` |
 
@@ -47,6 +48,47 @@ Tasks und liegt neben dem Arena-Key in `~/.config/local-pi/arena.env`
 (`OPENROUTER_API_KEY=…`, dort auch ändern oder löschen). In Pi wählst du die Modelle
 wie gewohnt mit `/model`. **Kein `/login`:** Damit läge der Key beim Agenten. Ein
 früherer Login wird beim nächsten Start aus dem Task entfernt.
+
+## Kosten
+
+`lpi report` zeigt für das aktuelle Projekt, wofür das Geld ging: Kostenarten,
+Modelle, Sessions, Tage, Gründe für neu geschriebenen Cache, teure Inhalte und was
+das Warmhalten bringt.
+
+| Option | Wirkung |
+|---|---|
+| `--all` | alle Projekte |
+| `--days 7` | nur die letzten 7 Tage |
+| `-t NAME` | nur ein Task |
+| `--json` | die Zusammenfassung zum Weiterverarbeiten |
+| `--requests` | jede Anfrage einzeln, eine JSON-Zeile je Anfrage |
+
+Den Agenten kannst du fragen: „Werte die Kosten aus und schlag vor, was ich ändern
+soll.“ Er sieht dabei nur das aktuelle Projekt.
+
+**Woher die Zahlen kommen**
+
+- **Beträge** stammen aus dem Kostenbuch in `~/.local/share/lpi/ledger/`. Das Gate
+  notiert je Anfrage die Tokens und den vom Anbieter gemeldeten Betrag, ohne Inhalte.
+  Der Agent kann es nur lesen. Es bleibt bei `lpi rm` und verschwindet mit
+  `lpi uninstall`.
+- **Ursachen** stammen aus den Pi-Sessions, also vom Agenten. Vor `lpi rm` sichert
+  `lpi` daraus Kennzahlen mit kurzen Auszügen (Befehle, Dateinamen, erste Nachricht).
+- Für Anfragen von vor der Einführung gilt, was Pi berechnet hat. Die Tokens je
+  Inhalt sind geschätzt. Verbindlich ist die Abrechnung bei Arena und OpenRouter.
+
+### Cache warm halten
+
+Claude vergisst den Cache nach 5 Minuten Pause, danach wird der ganze Verlauf teuer
+neu geschrieben. Deshalb schickt Pi die letzte Anfrage kurz vorher noch einmal (mit
+1 Token Antwort), höchstens 30 Minuten lang. Kommst du in der Zeit nicht zurück, war
+das umsonst. Bis dahin kostet es zusammen etwa ein Viertel eines Neuschreibens.
+`lpi report` rechnet Kosten und Ersparnis gegeneinander.
+
+`lpi` nimmt in Pausen 40 % Rückkehrwahrscheinlichkeit an (Pi selbst 15 %, was erst
+bei sehr großem Kontext greift). `LPI_WARM_CHANCE=0.2 lpi` ändert den Wert,
+`LPI_WARM_CHANCE=0 lpi` schaltet es in Pausen ab. `/session` zeigt in Pi die nächste
+Entscheidung.
 
 ## So ist es isoliert
 
@@ -65,6 +107,7 @@ Host                      Pod (eigener Netzwerk-Namespace mit Firewall)
 - **Netz:** Private Netze, Link-Local, VPN-Bereiche (100.64.0.0/10) und das eigene
   IPv6-Präfix sind gesperrt. Ausnahme ist DNS (Port 53) beim eingetragenen Nameserver.
 - **Keys:** Sie liegen nur im Gate-Container. Der Agent spricht mit dem Gate.
+- **Kostenbuch:** Das Gate meldet, der Host schreibt, der Agent liest nur.
 - **Fehlerfall:** Startet die Firewall nicht, startet auch der Agent nicht.
 
 ### Was nicht geschützt ist
@@ -82,11 +125,12 @@ Host                      Pod (eigener Netzwerk-Namespace mit Firewall)
 | Pfad | Zweck |
 |---|---|
 | `lpi` | Der Befehl auf dem Host |
-| `config/` | Modelle, Pi-Einstellungen und Arbeitsregeln (`AGENTS.md`) |
+| `config/` | Modelle, Pi-Einstellungen, Arbeitsregeln (`AGENTS.md`), Erweiterungen |
 | `container/firewall.sh` | nftables-Regeln |
-| `container/gate.mjs` | Key-Gateway |
+| `container/gate.mjs`, `usage.mjs` | Key-Gateway und Kostenbuch |
+| `container/report.mjs` | Auswertung für `lpi report` |
 | `container/doctor.sh` | Isolationsprüfung von innen |
-| `tests/` | `run.sh` (Ablauf), `firewall.sh` (echtes nftables) |
+| `tests/` | `run.sh` (Ablauf, Gate, Bericht), `firewall.sh` (echtes nftables) |
 
 Nach Änderungen an `config/` oder `container/`: `lpi build`.
 

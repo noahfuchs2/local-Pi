@@ -159,6 +159,9 @@ t "report je Task" has 'Noch keine Kosten' lpi -t leer report
 t "report je Zeitraum" has 'Noch keine Kosten' lpi report --days 0.0001
 t "--days braucht eine Zahl" has "Zahl" lpi report --days x
 
+touch "$FAKE_RUNNING" "$FAKE_LOG.pod.lpi-$(basename "$L")-main"; line live 4 > "$T/live.log"
+t "report mit laufendem Agenten" has "Gesamt \$6.00" env FAKE_GATE_LOG="$T/live.log" "$REPO/lpi" -C "$P" report
+rm "$FAKE_RUNNING" "$FAKE_LOG.pod.lpi-$(basename "$L")-main"
 t "rm sichert die Ursachen" lpi -y rm
 t "Kostenbuch bleibt nach rm" test -s "$L/main.jsonl" -a -s "$L/main.context.jsonl"
 rm -rf "$FAKE_VOLUMES"

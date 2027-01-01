@@ -1,7 +1,7 @@
 // Liest aus den Antworten der Modell-APIs, was eine Anfrage verbraucht und
 // gekostet hat. Drei Formate: Anthropic Messages, Chat Completions, Responses.
 
-const LIMIT = 32 * 1024 * 1024; // mehr wird nicht zum Auswerten zwischengespeichert
+const LIMIT = 16 * 1024 * 1024; // mehr wird nicht zum Auswerten zwischengespeichert
 const num = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
 const money = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
 

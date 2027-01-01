@@ -20,14 +20,14 @@ let parent = null;
 const entries = [{ type: 'session', id: 'sitzung' }];
 const add = (entry) => { entries.push({ ...entry, parentId: parent }); parent = entry.id; };
 const user = (id, text) => add({ type: 'message', id, message: { role: 'user', content: text } });
-const answer = (id, at, u, model = 'sonnet', content = []) => add({
+const answer = (id, at, u, model = 'claude-sonnet', content = []) => add({
   type: 'message', id, timestamp: iso(at + 5),
   message: { role: 'assistant', model, responseId: `msg_${id}`, timestamp: T0 + at * 1000, thinkingLevel: 'high', usage: u, content },
 });
 
 add({ type: 'message', id: 's0', message: { role: 'system', content: '', sections: { a: 'y'.repeat(300) } } });
 user('u1', '\u001b[31mHallo\u202e');
-answer('a1', 0, usage(0, 10000, 100), 'sonnet', [{ type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'cat gross.txt' } }]);
+answer('a1', 0, usage(0, 10000, 100), 'claude-sonnet', [{ type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'cat gross.txt' } }]);
 add({ type: 'message', id: 't1', message: { role: 'toolResult', toolCallId: 'c1', toolName: 'bash', content: 'x'.repeat(8000) } });
 answer('a2', 10, usage(10000, 2000, 100));
 add({ type: 'usage', id: 'w1', kind: 'cache_warm', model: 'sonnet', timestamp: iso(281), usage: usage(12000, 0, 1) });
@@ -36,10 +36,10 @@ answer('a3', 480, usage(12000, 200, 100));
 user('u3', 'noch was'); // 20 Minuten Pause, nicht warm gehalten
 answer('a4', 1680, usage(0, 12500, 100));
 user('u4', 'mit Opus');
-answer('a5', 1700, usage(0, 13000, 100), 'opus');
+answer('a5', 1700, usage(0, 13000, 100), 'claude-opus');
 
 const gate = (rid, id, at, u, extra) => ({
-  v: 1, rid, id, ts: iso(at), via: 'openrouter', api: 'messages', model: 'sonnet', status: 200, maxTokens: 128000,
+  v: 1, rid, id, ts: iso(at), via: 'openrouter', api: 'messages', model: 'claude-sonnet', status: 200, maxTokens: 128000,
   input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, reasoning: u.reasoning,
   cost: u.cost.total, promptCost: u.cost.total - u.cost.output, outputCost: u.cost.output, ...extra,
 });
@@ -50,7 +50,7 @@ const ledger = [
   gate('3', 'msg_warm', 279, usage(12000, 0, 1), { maxTokens: 1 }),
   gate('4', 'msg_a3', 480, usage(12000, 200, 100)),
   gate('5', 'msg_a4', 1680, usage(0, 12500, 100)),
-  gate('6', 'msg_a5', 1700, usage(0, 13000, 100), { model: 'opus' }),
+  gate('6', 'msg_a5', 1700, usage(0, 13000, 100), { model: 'claude-opus' }),
   gate('7', 'msg_sub', 1800, usage(0, 0, 10, 100), { cost: 0.5, promptCost: 0.4, outputCost: 0.1 }),
   gate('7', 'msg_sub', 1800, usage(0, 0, 10, 100), { cost: 0.5 }), // doppelt eingesammelt
   { v: 1, rid: '8', ts: iso(1900), via: 'openrouter', api: 'messages', model: 'sonnet', status: 403, error: 'cloudflare', cost: null, maxTokens: 10 },
@@ -119,6 +119,20 @@ try {
   near(old.total, 0.026 + 0.007 + 0.00121 + 0.0027 + 0.03225 + 0.0335, 'nur Sessions');
   assert.equal(old.measured, 0);
   console.log('ok   auch ohne Kostenbuch auswertbar');
+
+  // Im Agenten: früheres aus dem Kostenbuch, der laufende Stand direkt vom Gate.
+  put('agent/buch/main.jsonl', jsonl(ledger.slice(0, 3)));
+  put('agent/home/.pi/agent/sessions/w/s.jsonl', jsonl(entries));
+  const inside = JSON.parse(execFileSync(process.execPath, [REPORT, '--json'], {
+    encoding: 'utf8',
+    env: {
+      ...process.env, HOME: join(data, 'agent/home'), LPI_LEDGER: join(data, 'agent/buch'), LPI_TASK: 'main',
+      LPI_USAGE_URL: `data:text/plain,${encodeURIComponent(jsonl(ledger.slice(3)))}`,
+    },
+  }));
+  near(inside.total, r.total, 'wie auf dem Host');
+  near(inside.measured, 1, 'alles gemessen');
+  console.log('ok   im Agenten dieselben Zahlen');
 } finally {
   rmSync(data, { recursive: true, force: true });
 }

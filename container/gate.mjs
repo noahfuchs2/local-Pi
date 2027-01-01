@@ -34,7 +34,7 @@ const DROP = new Set([
 ]);
 // Anfragen, die Geld kosten.
 const METERED = /\/(messages|chat\/completions|responses|images|systemone)$/;
-const MAX_BODY = 32 * 1024 * 1024;
+const MAX_BODY = 16 * 1024 * 1024; // das Gate hat nur 256 MB
 const records = []; // dieser Lauf, für den Bericht im Agenten (GET /lpi/usage)
 
 // Beginnt eine Zeile fürs Kostenbuch. Die Zahlen stammen aus der Antwort des
@@ -50,7 +50,7 @@ function meterRequest(req, res, path, via) {
   let meter = null;
   let status = 502;
   let failure = null;
-  res.on('close', () => {
+  const book = () => {
     let request = {};
     try {
       if (size <= MAX_BODY) request = JSON.parse(Buffer.concat(body)) ?? {};
@@ -77,6 +77,14 @@ function meterRequest(req, res, path, via) {
     records.push(entry);
     if (records.length > 5000) records.shift();
     process.stdout.write(`lpi-usage ${JSON.stringify(entry)}\n`);
+  };
+  res.on('close', () => {
+    // Das Kostenbuch darf das Gate nie zum Absturz bringen.
+    try {
+      book();
+    } catch (error) {
+      console.error(`gate: Anfrage nicht verbucht: ${error.message}`);
+    }
   });
   return (code, headers, error) => {
     status = code;

@@ -12,6 +12,8 @@ mit `lpi diff` und übernimmt sie mit `lpi apply`.
 - Dev-Server an `0.0.0.0` binden. Vom Host erreichbar sind nur Ports, die der
   Nutzer mit `lpi -p PORT` freigegeben hat.
 - Es gibt keine Push-Rechte. Committe lokal auf dem aktuellen Branch.
+- Fragen zu Kosten: `node /opt/lpi/report.mjs` (auch `--json`, `--requests`) zeigt,
+  was dieses Projekt gekostet hat und warum.
 
 # Arbeitsweise
 

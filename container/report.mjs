@@ -68,7 +68,7 @@ const describe = (args) => args?.command ?? args?.path
   ?? Object.values(args ?? {}).find((v) => typeof v === 'string') ?? '';
 
 // Macht aus einer Session-Datei eine Liste von Anfragen mit allem, was sie erklärt.
-export function sessionFacts(entries) {
+function sessionFacts(entries) {
   const session = clean(entries.find((e) => e.type === 'session')?.id, 40);
   const byId = new Map(entries.filter((e) => typeof e.id === 'string').map((e) => [e.id, e]));
   const title = clean(textOf(entries.find((e) => e.message?.role === 'user')?.message.content), 50);
@@ -203,7 +203,7 @@ function split(total, base, promptCost, outputCost) {
   return parts;
 }
 
-export function merge(ledger, facts) {
+function merge(ledger, facts) {
   const unique = (list, key) => [...new Map(list.map((item) => [key(item), item])).values()];
   ledger = unique(ledger, (l) => l.rid);
   // Geforkte Sessions enthalten Kopien, gesicherte Ursachen doppeln lebende Sessions.
@@ -273,7 +273,7 @@ function group(records, key, extend) {
   });
 }
 
-export function analyze(all, now = Date.now(), since = 0) {
+function analyze(all, now = Date.now(), since = 0) {
   const records = all.filter((r) => r.ts >= since);
   const billed = records.filter((r) => r.kind !== 'error');
   const agent = billed.filter((r) => r.kind === 'agent');
@@ -307,7 +307,8 @@ export function analyze(all, now = Date.now(), since = 0) {
         warming.saved += kept * spread;
         if (kept > r.prev.prompt / 2) warming.helped += 1;
       }
-      if (cause === 'pause' && !r.warms.length && gap <= HORIZON) {
+      // Nur für Claude ist bekannt, wie lange der Cache hält und dass Auffrischen wirkt.
+      if (cause === 'pause' && !r.warms.length && gap <= HORIZON && r.model.includes('claude')) {
         const refreshes = Math.floor(gap / (TTL * 0.9));
         warming.missed += Math.max(0, lost * spread - refreshes * r.prev.prompt * (r.price?.read ?? 0));
       }
@@ -417,7 +418,7 @@ function table(title, head, rows) {
   return `\n${title}\n${cells.map(line).join('\n')}\n`;
 }
 
-export function render(r) {
+function render(r) {
   if (!r.requests) return 'Noch keine Kosten erfasst.\n';
   const share = (value) => percent(value / (r.total || 1));
   const rows = (list) => list.map((g) => [g.name, g.requests, usd(g.usd), usd(g.usd / g.requests), percent(g.cacheHit), kilo(g.outputTokens)]);
@@ -524,4 +525,4 @@ async function main(args) {
   process.stdout.write(args.includes('--json') ? `${JSON.stringify(report, null, 2)}\n` : render(report));
 }
 
-if (import.meta.main) await main(process.argv.slice(2));
+await main(process.argv.slice(2));
